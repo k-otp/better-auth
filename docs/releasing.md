@@ -33,8 +33,8 @@ SAMPO_RELEASE_BRANCH=main sampo release --dry-run
    the version is not on npm yet, the workflow builds, tests, and runs
    `npm publish <tarball> --access public --provenance`.
 
-`0.0.0` is never published. The first release is **0.1.0** (minor changeset
-from `0.0.0`).
+The workflow skips the initial `0.0.0` placeholder and versions with pending
+changesets.
 
 ## Repository secret the owner must add
 
@@ -64,10 +64,10 @@ version in `package.json` is the one you want (and it is not `0.0.0`):
 ```bash
 bun install
 bun run check
-bun pm pack
-npm publish k-otp-better-auth-0.1.0.tgz --access public --provenance
+bun run test:pack
+npm publish "$(bun pm pack --quiet)" --access public --provenance
 ```
 
 Publish the `bun pm pack` tarball, never `npm publish` of the working tree
-without a build (`prepublishOnly` refuses a missing `dist/`). Then tag
-`v0.1.0` and create the GitHub Release, or let the next workflow run do it.
+without a build (`prepublishOnly` refuses a missing `dist/`). Then tag the
+released version and create its GitHub Release.

@@ -8,7 +8,8 @@ import {
 import { setSessionCookie } from "better-auth/cookies";
 import * as z from "zod";
 
-import { KOTP_ERROR_CODES, type KotpError } from "./errors";
+import { version } from "../package.json";
+import { KOTP_ERROR_CODES, type KotpError } from "./errors.js";
 import {
   hashOwnerToken,
   hashPhoneNumber,
@@ -16,16 +17,15 @@ import {
   openPhone,
   randomToken,
   sealPhone,
-} from "./phone";
+} from "./phone.js";
 import {
   issueFingerprint,
   KOTP_ISSUE_MODEL,
   kotpSchema,
   PENDING_COOKIE,
-} from "./schema";
-import type { KotpMode, KotpOptions, ResolvedKotpOptions } from "./types";
+} from "./schema.js";
+import type { KotpMode, KotpOptions, ResolvedKotpOptions } from "./types.js";
 
-const PLUGIN_VERSION = "0.1.0";
 const UNKNOWN_RETRY_MS = 10 * 60 * 1000;
 const CODE_PATTERN = /^\d{6}$/;
 
@@ -935,7 +935,7 @@ export const kotp = (options: KotpOptions) => {
 
   return {
     id: "k-otp",
-    version: PLUGIN_VERSION,
+    version,
     endpoints: { issue, verify },
     schema: kotpSchema(settings),
     rateLimit: rateLimitRules(settings),

@@ -7,7 +7,7 @@ codes delivered by KakaoTalk AlimTalk, with SMS fallback on by default. The
 code is never returned to your app and never logged.
 
 Peer dependency: `better-auth` `>=1.7.0 <2`. Runs on Cloudflare Workers, Bun,
-and Node.js 20+ (Web Crypto and `fetch` only).
+and Node.js 20.19+ (Web Crypto and `fetch` only).
 
 ## Install
 

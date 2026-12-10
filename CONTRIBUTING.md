@@ -1,6 +1,6 @@
 # Contributing
 
-Requirements: [Bun](https://bun.sh) 1.4.2 (`packageManager`). Go on `PATH` the
+Requirements: [Bun](https://bun.sh) 1.4.5 (`packageManager`). Go on `PATH` the
 first time `ttsc` builds its lint plugin (cached under
 `node_modules/.cache/ttsc`).
 
@@ -15,6 +15,7 @@ bun run check
 | `bun run lint` / `lint:fix` | Biome lint + format. |
 | `bun run test` | `bun test` with a fake `fetch` and Better Auth's memory adapter. |
 | `bun run build` | tsdown: ESM + CJS and declarations for `.` and `./client`. |
+| `bun run test:pack` | Install the built tarball with the minimum and development versions of Better Auth, then verify the runtime and declarations. |
 | `bun run check` | typecheck, lint, test, build. |
 
 User-facing changes need a Sampo changeset (`sampo add`). See

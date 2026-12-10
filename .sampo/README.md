@@ -20,4 +20,4 @@ versioning and the changelog of `@k-otp/better-auth`
 After merges to `main`, the Release workflow keeps a single `sampo/release` PR
 (version bump + changelog) up to date. Merging that PR publishes to npm once
 the `NPM_TOKEN` repository secret is set; see
-[docs/releasing.md](../docs/releasing.md). The first release is **0.1.0**.
+[docs/releasing.md](../docs/releasing.md).

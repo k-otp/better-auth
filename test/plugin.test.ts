@@ -1,14 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { betterAuth } from "better-auth";
-import { memoryAdapter } from "better-auth/adapters/memory";
-import { createAuthClient } from "better-auth/client";
 import {
   hashPhoneNumber,
   type KotpOptions,
   kotp,
-  kotpClient,
   normalizeKoreanE164,
-} from "../src/index";
+} from "@k-otp/better-auth";
+import { kotpClient } from "@k-otp/better-auth/client";
+import { betterAuth } from "better-auth";
+import { memoryAdapter } from "better-auth/adapters/memory";
+import { createAuthClient } from "better-auth/client";
 
 const AUTH_SECRET =
   "better-auth-secret-that-is-long-enough-for-validation-test";

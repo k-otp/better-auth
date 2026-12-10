@@ -6,7 +6,7 @@
 알림톡으로 전달되고, 알림톡 실패 시 SMS 대체가 기본으로 켜져 있습니다. 코드는
 앱에 반환되지 않고 로그에도 남지 않습니다.
 
-피어 의존성: `better-auth` `>=1.7.0 <2`. Cloudflare Workers, Bun, Node.js 20+
+피어 의존성: `better-auth` `>=1.7.0 <2`. Cloudflare Workers, Bun, Node.js 20.19+
 에서 동작합니다 (Web Crypto와 `fetch`만 사용).
 
 ## 설치
