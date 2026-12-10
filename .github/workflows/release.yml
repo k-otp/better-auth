@@ -1,13 +1,7 @@
 name: Release
 
-# On every push to main:
-# 1. If the package version is not on npm yet AND the NPM_TOKEN repository
-#    secret is set, publish it with npm provenance.
-# 2. Otherwise, while changesets are pending, keep the `sampo/release` PR
-#    (version bump + changelog) up to date.
-#
-# Until the owner adds NPM_TOKEN (docs/releasing.md) this workflow only
-# maintains the release PR and never publishes.
+# Pending changesets go through a release PR. After it merges, the repository
+# npm token enables publishing the reviewed version with provenance.
 
 on:
   push:
@@ -25,21 +19,22 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  BUN_VERSION: "1.4.2"
+  BUN_VERSION: "1.4.5"
   NODE_VERSION: "24"
 
 jobs:
   release:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
       - name: Setup Node (npm provenance)
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           registry-url: "https://registry.npmjs.org"
@@ -49,7 +44,17 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
 
+      - name: Detect pending changesets
+        id: changesets
+        run: |
+          if compgen -G '.sampo/changesets/*.md' > /dev/null; then
+            echo "has_changesets=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_changesets=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Publish check
+        if: steps.changesets.outputs.has_changesets == 'false'
         id: publish_check
         run: |
           set -euo pipefail
@@ -60,15 +65,16 @@ jobs:
             echo "0.0.0 is the never-released placeholder."
             exit 0
           fi
-          if npm view "${name}@${version}" version >/dev/null 2>&1; then
-            echo "should_publish=false" >>"$GITHUB_OUTPUT"
-            echo "${name}@${version} is already on npm."
-          else
-            echo "should_publish=true" >>"$GITHUB_OUTPUT"
-            echo "${name}@${version} is not on npm."
-          fi
+          registry_url="https://registry.npmjs.org/${name//\//%2f}/${version}"
+          status=$(curl --silent --show-error --retry 3 --output /dev/null --write-out '%{http_code}' "$registry_url")
+          case "$status" in
+            200) echo "should_publish=false" >> "$GITHUB_OUTPUT" ;;
+            404) echo "should_publish=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::npm returned HTTP $status for ${name}@${version}"; exit 1 ;;
+          esac
 
       - name: Token gate
+        if: steps.publish_check.outputs.should_publish == 'true'
         id: gate
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
@@ -77,27 +83,13 @@ jobs:
             echo "enabled=true" >>"$GITHUB_OUTPUT"
           else
             echo "enabled=false" >>"$GITHUB_OUTPUT"
-            if [[ "${{ steps.publish_check.outputs.should_publish }}" == "true" ]]; then
-              echo "::warning::${{ github.repository }} has an unpublished version, but the NPM_TOKEN repository secret is not set. Skipping publish. See docs/releasing.md."
-            fi
+            echo "::warning::Set the NPM_TOKEN repository secret to publish the reviewed version. See docs/releasing.md."
           fi
 
-      - name: Detect pending changesets
-        id: changesets
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          has_changesets=false
-          for f in .sampo/changesets/*.md; do
-            has_changesets=true
-            break
-          done
-          echo "has_changesets=${has_changesets}" >>"$GITHUB_OUTPUT"
-
       - name: Run Sampo (release PR)
-        if: ${{ steps.changesets.outputs.has_changesets == 'true' && steps.publish_check.outputs.should_publish != 'true' }}
+        if: steps.changesets.outputs.has_changesets == 'true'
         id: sampo
-        uses: bruits/sampo/crates/sampo-github-action@d3f4020892ba2a8fd56298e417053bb86736fa88 # cargo-sampo-github-action-v0.19.0
+        uses: bruits/sampo/crates/sampo-github-action@398deb5d896322a8aff40cbf2af6bd4fe17c243e # cargo-sampo-github-action-v0.23.1
         with:
           command: auto
           create-github-release: false
@@ -128,9 +120,8 @@ jobs:
         if: ${{ steps.publish_check.outputs.should_publish == 'true' && steps.gate.outputs.enabled == 'true' }}
         run: |
           set -euo pipefail
-          bun run typecheck
-          bun run test
-          bun run build
+          bun run check
+          bun run test:pack
 
       - name: Publish package (npm provenance)
         if: ${{ steps.publish_check.outputs.should_publish == 'true' && steps.gate.outputs.enabled == 'true' }}
@@ -139,7 +130,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          tarball="$(bun pm pack)"
+          tarball="$(bun pm pack --quiet)"
           npm publish "$tarball" --access public --provenance
           version="$(node -p "require('./package.json').version")"
           git config user.name "github-actions[bot]"
@@ -149,4 +140,3 @@ jobs:
             git push origin "v${version}"
           fi
           gh release view "v${version}" >/dev/null 2>&1 || gh release create "v${version}" --title "v${version}" --generate-notes
-

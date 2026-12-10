@@ -6,7 +6,7 @@
 알림톡으로 전달되고, 알림톡 실패 시 SMS 대체가 기본으로 켜져 있습니다. 코드는
 앱에 반환되지 않고 로그에도 남지 않습니다.
 
-피어 의존성: `better-auth` `>=1.7.0 <2`. Cloudflare Workers, Bun, Node.js 20+
+피어 의존성: `better-auth` `>=1.7.0 <2`. Cloudflare Workers, Bun, Node.js 20.19+
 에서 동작합니다 (Web Crypto와 `fetch`만 사용).
 
 ## 설치
@@ -138,8 +138,10 @@ kotp({
 플러그인을 넣은 뒤 Better Auth CLI로 마이그레이션을 생성하세요.
 
 ```bash
-npx @better-auth/cli@latest generate
+npx auth@1.7.30 generate
 ```
+
+Better Auth 버전에 맞는 CLI를 사용하세요. 내장 Kysely 어댑터(SQLite 포함)에서는 `npx auth@1.7.30 migrate`로 적용합니다. Prisma와 Drizzle은 생성된 스키마에 해당 ORM의 마이그레이션 도구를 사용하세요.
 
 사용자 필드 (`input: false`, 클라이언트가 직접 넣을 수 없음):
 

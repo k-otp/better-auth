@@ -24,12 +24,12 @@ row only when the app passes `encrypt`.
 - `secretKey` is an `sk_` key and stays on the server. Do not import the root
   entry from browser code; use `@k-otp/better-auth/client`.
 - Web Crypto only. No `node:` imports. The package must keep working on
-  Cloudflare Workers, Bun, and Node 20+.
+  Cloudflare Workers, Bun, and Node 20.19+.
 - Peer dependency is `better-auth` `>=1.7.0 <2`. Do not lower the minimum.
 
 ## Toolchain
 
-- Bun 1.4.2 is the package manager, script runner and test runner.
+- Bun 1.4.5 is the package manager, script runner and test runner.
 - TypeScript 7 checked with `ttsc` (+ `@ttsc/lint`, `lint.config.ts`).
 - Biome for lint/format (`biome.json`). tsdown for the build. Sampo for
   changesets (`.sampo/config.toml`).

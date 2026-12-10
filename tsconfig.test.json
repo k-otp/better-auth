@@ -2,6 +2,10 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "types": ["bun"],
+    "paths": {
+      "@k-otp/better-auth": ["./src/index.ts"],
+      "@k-otp/better-auth/client": ["./src/client.ts"]
+    },
     "isolatedDeclarations": false,
     "noEmit": true
   },

@@ -1,6 +1,6 @@
 import type { BetterAuthPlugin } from "better-auth";
 
-import type { KotpOptions } from "./types";
+import type { KotpOptions } from "./types.js";
 
 /** Pending-issue model. Better Auth CLI migrations create this table. */
 export const KOTP_ISSUE_MODEL = "kotpIssue";

@@ -1,7 +1,7 @@
 import type { BetterAuthClientPlugin } from "@better-auth/core";
 
-import { KOTP_ERROR_CODES } from "./errors";
-import type { kotp } from "./plugin";
+import { KOTP_ERROR_CODES } from "./errors.js";
+import type { kotp } from "./plugin.js";
 
 /**
  * Client plugin. Infers `authClient.kOtp.issue` and `authClient.kOtp.verify`
