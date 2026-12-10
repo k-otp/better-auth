@@ -89,6 +89,7 @@
     "@biomejs/biome": "2.6.10",
     "@ttsc/lint": "^0.39.6",
     "@types/bun": "^1.4.5",
+    "auth": "1.7.30",
     "better-auth": "1.7.30",
     "better-call": "1.4.6",
     "tsdown": "^0.23.10",
