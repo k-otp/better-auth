@@ -36,6 +36,16 @@ if (process.env.KOTP_SCHEMA === "baseline") {
     .prepare("SELECT phoneNumberHash FROM user WHERE email = ?")
     .get("existing@example.test");
   assert.equal(existing.phoneNumberHash, null);
+  const uniqueColumns = db
+    .prepare(
+      `SELECT info.name FROM pragma_index_list('user') AS idx JOIN pragma_index_info(idx.name) AS info WHERE idx."unique" = 1`,
+    )
+    .all()
+    .map((column) => column.name);
+  assert.ok(
+    uniqueColumns.includes("phoneNumberHash"),
+    "Missing unique phone hash index",
+  );
   const issued = await request("k-otp/issue", { phoneNumber: "01000000000" });
   assert.ok(issued.issueId);
   assert.equal("code" in issued, false);
