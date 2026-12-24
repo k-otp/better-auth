@@ -21,4 +21,4 @@ bun run check
 
 User-facing changes need a Sampo changeset (`sampo add`). See
 [docs/releasing.md](./docs/releasing.md). Do not publish from a fork; the
-Release workflow publishes from `main` when `NPM_TOKEN` is set.
+Release workflow publishes from `main` through npm Trusted Publishing (OIDC).

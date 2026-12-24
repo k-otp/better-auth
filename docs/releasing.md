@@ -29,43 +29,50 @@ SAMPO_RELEASE_BRANCH=main sampo release --dry-run
 1. PRs add changesets.
 2. After merge to `main`, `.github/workflows/release.yml` runs Sampo, which
    keeps a `sampo/release` PR up to date (version bump + changelog).
-3. Merging that PR pushes the new version to `main`. If `NPM_TOKEN` is set and
-   the version is not on npm yet, the workflow builds, tests, and runs
-   `npm publish <tarball> --access public --provenance`.
+3. Merging that PR pushes the new version to `main`. If the version is not on
+   npm yet, the workflow builds, tests and publishes it through npm Trusted
+   Publishing (OIDC), which adds provenance.
 
 The workflow skips the initial `0.0.0` placeholder and versions with pending
 changesets.
 
-## Repository secret the owner must add
+## Trusted Publishing setup (once, by the owner)
 
-Publishing does not happen until this secret exists. Do not add it until you
-are ready for the next unpublished version on `main` to be published.
+npm can only trust a package that exists, so publish the first version by hand
+(see below). Then connect this repository's workflow:
 
-| Name | Where | What |
-| --- | --- | --- |
-| `NPM_TOKEN` | GitHub → Settings → Secrets and variables → Actions → Repository secrets | npm granular access token (or automation token) that can publish `@k-otp/better-auth`. Bypass 2FA for CI, or use a granular token with only this package. |
+```bash
+npm trust github @k-otp/better-auth --repo k-otp/better-auth --file release.yml --allow-publish
+```
+
+It needs npm >= 11.15 and an account with two-factor authentication. The package
+settings on npmjs.com offer the same. A new connection expires unless a publish
+succeeds within two days.
+
+Then set the repository variable `NPM_TRUSTED_PUBLISHING` to `true` (GitHub →
+Settings → Secrets and variables → Actions → Variables). Until then the workflow
+only warns.
 
 The workflow also needs:
 
+- `id-token: write` (already in `release.yml`) and a GitHub-hosted runner. npm
+  does not accept OIDC from self-hosted runners.
+- Node 24, which supplies npm >= 11.5.1.
 - Actions allowed to create and approve pull requests (the Sampo release PR).
-- `id-token: write` (already in `release.yml`) so `npm publish --provenance`
-  can sign the attestation. Node 24 on the runner supplies npm >= 11.5.1.
-- The `k-otp` npm org, and you as an owner. Trusted publishing is **not**
-  required; this repo publishes with `NPM_TOKEN` plus provenance.
 
-There is no npm token in the repository. `NPM_TOKEN` is a GitHub Actions
-secret, not a committed file.
+There is no npm token in the repository or its secrets.
 
 ## Manual publish
 
-Prefer the workflow. If you must publish from a trusted machine after the
-version in `package.json` is the one you want (and it is not `0.0.0`):
+Only for the first version, or when the workflow cannot publish. Provenance
+needs the workflow's identity, so do not pass `--provenance` here.
 
 ```bash
-bun install
+npm login
+bun install --frozen-lockfile
 bun run check
 bun run test:pack
-npm publish "$(bun pm pack --quiet)" --access public --provenance
+npm publish "$(bun pm pack --quiet)" --access public
 ```
 
 Publish the `bun pm pack` tarball, never `npm publish` of the working tree

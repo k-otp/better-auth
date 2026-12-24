@@ -54,6 +54,15 @@ export const normalizeKoreanE164 = (input: string): string => {
 const stripTrunkZero = (national: string): string =>
   national.startsWith("0") ? national.slice(1) : national;
 
+/**
+ * `+8210XXXXXXXX` in the `010XXXXXXXX` form K-OTP Text takes. Null for any
+ * other number.
+ */
+export const toKoreanMobile = (phoneE164: string): string | null => {
+  const subscriber = /^\+8210(\d{8})$/.exec(phoneE164)?.[1];
+  return subscriber ? `010${subscriber}` : null;
+};
+
 const toHex = (bytes: Uint8Array): string => {
   let hex = "";
   for (const byte of bytes) {

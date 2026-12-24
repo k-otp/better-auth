@@ -1,5 +1,9 @@
 import type { BetterAuthPlugin } from "@better-auth/core";
-import { createOtpServerClient, isOtpApiError } from "@k-otp/sdk/server";
+import {
+  createOtpServerClient,
+  getOtpErrorReason,
+  isOtpApiError,
+} from "@k-otp/sdk/server";
 import {
   APIError,
   createAuthEndpoint,
@@ -17,19 +21,23 @@ import {
   openPhone,
   randomToken,
   sealPhone,
+  toKoreanMobile,
 } from "./phone.js";
 import {
+  CODE_STATUS,
+  type IssueStatus,
   issueFingerprint,
   KOTP_ISSUE_MODEL,
   kotpSchema,
   PENDING_COOKIE,
+  type StatusSet,
+  TEXT_PURPOSE,
+  TEXT_STATUS,
 } from "./schema.js";
 import type { KotpMode, KotpOptions, ResolvedKotpOptions } from "./types.js";
 
 const UNKNOWN_RETRY_MS = 10 * 60 * 1000;
 const CODE_PATTERN = /^\d{6}$/;
-
-type IssueStatus = "unknown" | "issued" | "failed" | "consumed";
 
 type IssueRow = {
   id: string;
@@ -70,7 +78,7 @@ type Adapter = {
     model: string;
     where?: {
       field: string;
-      value: string | number | boolean | null;
+      value: string | number | boolean | null | string[];
       operator?: "eq" | "in";
     }[];
     sortBy?: { field: string; direction: "asc" | "desc" };
@@ -81,6 +89,11 @@ type Adapter = {
     where: { field: string; value: string }[];
     update: Record<string, unknown>;
   }) => Promise<T | null>;
+  updateMany: (data: {
+    model: string;
+    where: { field: string; value: string }[];
+    update: Record<string, unknown>;
+  }) => Promise<number>;
 };
 
 type EndpointCtx = {
@@ -232,6 +245,11 @@ const resolveOptions = (options: KotpOptions): ResolvedKotpOptions => {
   if (mode !== "verify" && mode !== "signIn") {
     throw new TypeError('kotp() mode must be "verify" or "signIn".');
   }
+  if (options.text && mode === "signIn") {
+    throw new TypeError(
+      'kotp() text cannot be combined with mode: "signIn". K-OTP Text is for sign-up only, not for signing someone in.',
+    );
+  }
   const cooldownSeconds = options.cooldownSeconds ?? 60;
   if (
     !Number.isFinite(cooldownSeconds) ||
@@ -251,6 +269,7 @@ const resolveOptions = (options: KotpOptions): ResolvedKotpOptions => {
     ttlSeconds: options.ttlSeconds,
     maxAttempts: options.maxAttempts,
     mode,
+    text: options.text === true,
     uniquePhone: options.uniquePhone === true,
     encrypt: options.encrypt,
     normalizePhone: options.normalizePhone ?? normalizeKoreanE164,
@@ -273,14 +292,16 @@ const rateLimitRules = (
   const verify = options.rateLimit?.verify ?? { window: 60, max: 10 };
   if (issue) {
     rules.push({
-      pathMatcher: (path: string) => path === "/k-otp/issue",
+      pathMatcher: (path: string) =>
+        path === "/k-otp/issue" || path === "/k-otp/text/issue",
       window: issue.window,
       max: issue.max,
     });
   }
   if (verify) {
     rules.push({
-      pathMatcher: (path: string) => path === "/k-otp/verify",
+      pathMatcher: (path: string) =>
+        path === "/k-otp/verify" || path === "/k-otp/text/verify",
       window: verify.window,
       max: verify.max,
     });
@@ -360,6 +381,36 @@ const shouldKeepKey = (error: unknown): boolean => {
   );
 };
 
+const mapTextFailure = (error: unknown): never => {
+  switch (getOtpErrorReason(error)) {
+    case "insufficient_balance":
+      return fail(
+        "PAYMENT_REQUIRED",
+        KOTP_ERROR_CODES.KOTP_TEXT_BALANCE_EXHAUSTED,
+      );
+    case "receive_expired":
+    case "confirm_expired":
+      return fail("BAD_REQUEST", KOTP_ERROR_CODES.KOTP_TEXT_EXPIRED);
+    default:
+      if (readOtpFailure(error)?.status === 404) {
+        return fail("NOT_FOUND", KOTP_ERROR_CODES.KOTP_NOT_FOUND);
+      }
+      return mapOtpFailure(error);
+  }
+};
+
+/**
+ * Whether K-OTP will not take this Text attempt again, so the next one needs a
+ * new key. An empty balance or an unknown outcome keeps it. So does a refused
+ * API key once the person has the instructions: the text may be on its way.
+ */
+const endsTextRow = (row: IssueRow, error: unknown): boolean => {
+  if (!isOtpApiError(error) || shouldKeepKey(error)) return false;
+  if (getOtpErrorReason(error) === "insufficient_balance") return false;
+  const keyRefused = error.status === 401 || error.status === 403;
+  return row.status === TEXT_STATUS.unknown || !keyRefused;
+};
+
 const requireSession = async (
   ctx: EndpointCtx,
   mode: KotpMode,
@@ -433,17 +484,24 @@ const enforceCooldown = async (
   adapter: Adapter,
   phoneHash: string,
   cooldownSeconds: number,
+  statuses: StatusSet,
 ): Promise<void> => {
   if (cooldownSeconds <= 0) return;
   const rows = await adapter.findMany<IssueRow>({
     model: KOTP_ISSUE_MODEL,
-    where: [{ field: "phoneHash", value: phoneHash }],
+    where: [
+      { field: "phoneHash", value: phoneHash },
+      {
+        field: "status",
+        operator: "in",
+        value: [statuses.issued, statuses.consumed],
+      },
+    ],
     sortBy: { field: "createdAt", direction: "desc" },
     limit: 10,
   });
   const now = Date.now();
   for (const row of rows) {
-    if (row.status !== "issued" && row.status !== "consumed") continue;
     const elapsed = now - asTime(row.createdAt);
     const waitMs = cooldownSeconds * 1000 - elapsed;
     if (waitMs > 0) {
@@ -458,6 +516,20 @@ const enforceCooldown = async (
   }
 };
 
+const statusUpdate = (
+  status: IssueStatus,
+  extra: Record<string, unknown>,
+): Record<string, unknown> => ({
+  status,
+  ...(status === CODE_STATUS.failed ||
+  status === CODE_STATUS.consumed ||
+  status === TEXT_STATUS.failed ||
+  status === TEXT_STATUS.consumed
+    ? { phoneSeal: null }
+    : {}),
+  ...extra,
+});
+
 const markStatus = async (
   adapter: Adapter,
   id: string,
@@ -467,14 +539,116 @@ const markStatus = async (
   await adapter.update({
     model: KOTP_ISSUE_MODEL,
     where: [{ field: "id", value: id }],
-    update: {
-      status,
-      ...(status === "failed" || status === "consumed"
-        ? { phoneSeal: null }
-        : {}),
-      ...extra,
+    update: statusUpdate(status, extra),
+  });
+};
+
+/**
+ * Moves a row on from the status it was read with. Of several concurrent
+ * requests holding the same row, one gets `true`; the others change nothing.
+ */
+const moveRow = async (
+  adapter: Adapter,
+  row: IssueRow,
+  status: IssueStatus,
+  extra: Record<string, unknown> = {},
+): Promise<boolean> => {
+  const moved = await adapter.updateMany({
+    model: KOTP_ISSUE_MODEL,
+    where: [
+      { field: "id", value: row.id },
+      { field: "status", value: row.status },
+    ],
+    update: statusUpdate(status, extra),
+  });
+  return moved > 0;
+};
+
+/**
+ * The Text this user started last, waiting or done. A Text verify has no input
+ * of its own, so this row is what it answers for.
+ */
+const findLatestText = async (
+  adapter: Adapter,
+  userId: string,
+): Promise<IssueRow | null> => {
+  const rows = await adapter.findMany<IssueRow>({
+    model: KOTP_ISSUE_MODEL,
+    where: [
+      { field: "userId", value: userId },
+      {
+        field: "status",
+        operator: "in",
+        value: [TEXT_STATUS.issued, TEXT_STATUS.consumed],
+      },
+    ],
+    sortBy: { field: "createdAt", direction: "desc" },
+    limit: 5,
+  });
+  return latestRow(rows);
+};
+
+const readPhone = async (
+  options: ResolvedKotpOptions,
+  input: string,
+): Promise<string> => {
+  try {
+    return options.normalizePhone(input);
+  } catch {
+    return fail("BAD_REQUEST", KOTP_ERROR_CODES.KOTP_INVALID_PHONE);
+  }
+};
+
+/**
+ * The row of an earlier try whose outcome is unknown, or a new one. Its
+ * idempotency key is stored before K-OTP is called.
+ */
+const openRow = async (
+  adapter: Adapter,
+  options: ResolvedKotpOptions,
+  phone: string,
+  statuses: StatusSet,
+  fields: {
+    phoneHash: string;
+    userId: string | null;
+    ownerTokenHash: string | null;
+    purpose: string;
+    fingerprint: string;
+  },
+): Promise<IssueRow> => {
+  const pending = await findOwned(
+    adapter,
+    [
+      { field: "phoneHash", value: fields.phoneHash },
+      { field: "fingerprint", value: fields.fingerprint },
+      fields.ownerTokenHash === null
+        ? { field: "userId", value: fields.userId ?? "" }
+        : { field: "ownerTokenHash", value: fields.ownerTokenHash },
+    ],
+    statuses.unknown,
+  );
+  if (pending) {
+    if (Date.now() - asTime(pending.createdAt) <= UNKNOWN_RETRY_MS) {
+      return pending;
+    }
+    await markStatus(adapter, pending.id, statuses.failed);
+  }
+  const created = await adapter.create<IssueRow>({
+    model: KOTP_ISSUE_MODEL,
+    data: {
+      ...fields,
+      idempotencyKey: crypto.randomUUID(),
+      status: statuses.unknown,
+      createdAt: new Date(),
+      phoneSeal: await sealPhone(phone, options.hashSecret),
     },
   });
+  if (!created?.id) {
+    fail("INTERNAL_SERVER_ERROR", KOTP_ERROR_CODES.KOTP_UNAVAILABLE, {
+      retryable: true,
+    });
+  }
+  return created;
 };
 
 const issueBody = (
@@ -608,19 +782,31 @@ const completeVerification = async (
     phoneNumberEncrypted: encrypted ?? null,
   });
 
-  if (row.status !== "consumed") {
-    await markStatus(ctx.context.adapter, row.id, "consumed", {
-      consumedAt: verifiedAt,
-      userId: updated.id,
+  const consumed = { consumedAt: verifiedAt, userId: updated.id };
+  let first = row.status !== CODE_STATUS.consumed;
+  if (row.status === TEXT_STATUS.issued) {
+    // K-OTP repeats `verified: true`, so concurrent requests all get here.
+    first = await moveRow(
+      ctx.context.adapter,
+      row,
+      TEXT_STATUS.consumed,
+      consumed,
+    );
+  } else if (first) {
+    await markStatus(
+      ctx.context.adapter,
+      row.id,
+      CODE_STATUS.consumed,
+      consumed,
+    );
+  }
+  if (first && options.onVerified) {
+    await options.onVerified({
+      user: { id: updated.id, email: updated.email, name: updated.name },
+      phoneHash: row.phoneHash,
+      phone,
+      mode: options.mode,
     });
-    if (options.onVerified) {
-      await options.onVerified({
-        user: { id: updated.id, email: updated.email, name: updated.name },
-        phoneHash: row.phoneHash,
-        phone,
-        mode: options.mode,
-      });
-    }
   }
 
   if (options.mode === "signIn") {
@@ -662,11 +848,13 @@ const mapReason = (
  * Paths (under the auth base path, `/api/auth` by default):
  * - `POST /k-otp/issue` — `{ phoneNumber }`
  * - `POST /k-otp/verify` — `{ code }`
+ * - with `text: true`, `POST /k-otp/text/issue` — `{ phoneNumber }` and
+ *   `POST /k-otp/text/verify` — `{}`
  *
  * The client plugin exposes these as `authClient.kOtp.issue` /
  * `authClient.kOtp.verify`. The OTP code is never returned.
  */
-export const kotp = (options: KotpOptions) => {
+export const kotp = <O extends KotpOptions>(options: O) => {
   const settings = resolveOptions(options);
   const otp = createOtpServerClient({
     apiKey: settings.secretKey,
@@ -692,13 +880,7 @@ export const kotp = (options: KotpOptions) => {
     async (ctx) => {
       const endpoint = ctx as unknown as EndpointCtx;
       const session = await requireSession(endpoint, settings.mode);
-      const phone = await (async (): Promise<string> => {
-        try {
-          return settings.normalizePhone(ctx.body.phoneNumber);
-        } catch {
-          return fail("BAD_REQUEST", KOTP_ERROR_CODES.KOTP_INVALID_PHONE);
-        }
-      })();
+      const phone = await readPhone(settings, ctx.body.phoneNumber);
       const phoneHash = await hashPhoneNumber(phone, settings.hashSecret);
       await assertPhoneAvailable(
         endpoint.context.adapter,
@@ -710,63 +892,30 @@ export const kotp = (options: KotpOptions) => {
         endpoint.context.adapter,
         phoneHash,
         settings.cooldownSeconds,
+        CODE_STATUS,
       );
 
-      const fingerprint = issueFingerprint(settings, settings.purpose);
       const owner =
         settings.mode === "signIn"
           ? await bindSignInCookie(endpoint, settings)
           : null;
-      const ownerWhere =
-        settings.mode === "signIn" && owner
-          ? [{ field: "ownerTokenHash", value: owner.ownerTokenHash }]
-          : [{ field: "userId", value: session?.user.id ?? "" }];
-
-      let pending = await findOwned(
+      const row = await openRow(
         endpoint.context.adapter,
-        [
-          { field: "phoneHash", value: phoneHash },
-          { field: "fingerprint", value: fingerprint },
-          ...ownerWhere,
-        ],
-        "unknown",
+        settings,
+        phone,
+        CODE_STATUS,
+        {
+          phoneHash,
+          userId: session?.user.id ?? null,
+          ownerTokenHash: owner?.ownerTokenHash ?? null,
+          purpose: settings.purpose,
+          fingerprint: issueFingerprint(settings, settings.purpose),
+        },
       );
-      if (
-        pending &&
-        Date.now() - asTime(pending.createdAt) > UNKNOWN_RETRY_MS
-      ) {
-        await markStatus(endpoint.context.adapter, pending.id, "failed");
-        pending = null;
-      }
-
-      const idempotencyKey = pending?.idempotencyKey ?? crypto.randomUUID();
-      let row = pending;
-      if (!row) {
-        const created = await endpoint.context.adapter.create<IssueRow>({
-          model: KOTP_ISSUE_MODEL,
-          data: {
-            phoneHash,
-            userId: session?.user.id ?? null,
-            ownerTokenHash: owner?.ownerTokenHash ?? null,
-            idempotencyKey,
-            purpose: settings.purpose,
-            fingerprint,
-            status: "unknown",
-            createdAt: new Date(),
-            phoneSeal: await sealPhone(phone, settings.hashSecret),
-          },
-        });
-        row = created;
-      }
-      if (!row?.id) {
-        fail("INTERNAL_SERVER_ERROR", KOTP_ERROR_CODES.KOTP_UNAVAILABLE, {
-          retryable: true,
-        });
-      }
 
       try {
         const result = await otp.issue(
-          issueBody(settings, idempotencyKey, phone),
+          issueBody(settings, row.idempotencyKey, phone),
         );
         await markStatus(endpoint.context.adapter, row.id, "issued", {
           issueId: result.issueId,
@@ -933,10 +1082,198 @@ export const kotp = (options: KotpOptions) => {
     },
   );
 
+  const requireTextUser = async (ctx: EndpointCtx): Promise<string> => {
+    const session = await requireSession(ctx, "verify");
+    if (settings.secretKey.startsWith("sk_test_")) {
+      fail("FORBIDDEN", KOTP_ERROR_CODES.KOTP_TEXT_LIVE_KEY_REQUIRED);
+    }
+    return session?.user.id ?? "";
+  };
+
+  const textIssue = createAuthEndpoint(
+    "/k-otp/text/issue",
+    {
+      method: "POST",
+      body: z.object({
+        phoneNumber: z.string().min(1).max(32),
+      }),
+      metadata: {
+        openapi: {
+          summary: "Start a K-OTP Text verification",
+          description:
+            "Returns the message to send and the number to send it to. The person sends it from the phone being verified.",
+        },
+      },
+    },
+    async (ctx) => {
+      const endpoint = ctx as unknown as EndpointCtx;
+      const { adapter } = endpoint.context;
+      const userId = await requireTextUser(endpoint);
+      const phone = await readPhone(settings, ctx.body.phoneNumber);
+      const phoneNumber = defined(
+        toKoreanMobile(phone),
+        "BAD_REQUEST",
+        KOTP_ERROR_CODES.KOTP_TEXT_PHONE_UNSUPPORTED,
+      );
+      const phoneHash = await hashPhoneNumber(phone, settings.hashSecret);
+      await assertPhoneAvailable(
+        adapter,
+        phoneHash,
+        userId,
+        settings.uniquePhone,
+      );
+
+      // While K-OTP still waits for the text, a repeated call (a page reload)
+      // returns the same message instead of starting another one.
+      const latest = await findLatestText(adapter, userId);
+      let row =
+        latest?.status === TEXT_STATUS.issued &&
+        latest.phoneHash === phoneHash &&
+        asTime(latest.expiresAt) > Date.now()
+          ? latest
+          : null;
+      if (!row) {
+        await enforceCooldown(
+          adapter,
+          phoneHash,
+          settings.cooldownSeconds,
+          TEXT_STATUS,
+        );
+        row = await openRow(adapter, settings, phone, TEXT_STATUS, {
+          phoneHash,
+          userId,
+          ownerTokenHash: null,
+          purpose: TEXT_PURPOSE,
+          fingerprint: `text\n${TEXT_PURPOSE}`,
+        });
+      }
+
+      let result: Awaited<ReturnType<typeof otp.text.issue>>;
+      try {
+        result = await otp.text.issue({
+          phoneNumber,
+          purpose: TEXT_PURPOSE,
+          idempotencyKey: row.idempotencyKey,
+        });
+      } catch (error) {
+        if (endsTextRow(row, error)) {
+          await moveRow(adapter, row, TEXT_STATUS.failed);
+        }
+        return mapTextFailure(error);
+      }
+
+      const { action } = result;
+      if (action && action.type !== "compose_text") {
+        await moveRow(adapter, row, TEXT_STATUS.failed);
+        return fail("BAD_REQUEST", KOTP_ERROR_CODES.KOTP_REJECTED);
+      }
+      if (action && row.status === TEXT_STATUS.unknown) {
+        await moveRow(adapter, row, TEXT_STATUS.issued, {
+          issueId: result.issueId,
+          expiresAt: new Date(result.receiveExpiresAt),
+          // Orders this row after anything started since the first try.
+          createdAt: new Date(),
+        });
+      }
+      if (
+        !action &&
+        row.status === TEXT_STATUS.unknown &&
+        (await moveRow(adapter, row, TEXT_STATUS.failed))
+      ) {
+        // The first answer was lost, so nobody was shown what to send.
+        return fail("BAD_REQUEST", KOTP_ERROR_CODES.KOTP_TEXT_EXPIRED);
+      }
+      return ctx.json({
+        message: action
+          ? { destination: action.destination, body: action.body }
+          : null,
+        expiresAt: result.receiveExpiresAt,
+      });
+    },
+  );
+
+  const textVerify = createAuthEndpoint(
+    "/k-otp/text/verify",
+    {
+      method: "POST",
+      metadata: {
+        openapi: {
+          summary: "Check a K-OTP Text verification",
+          description:
+            "Checks whether the text this session asked for has arrived. `verified: false` means not yet.",
+        },
+      },
+    },
+    async (ctx) => {
+      const endpoint = ctx as unknown as EndpointCtx;
+      const { adapter, internalAdapter } = endpoint.context;
+      const userId = await requireTextUser(endpoint);
+      const row = defined(
+        await findLatestText(adapter, userId),
+        "NOT_FOUND",
+        KOTP_ERROR_CODES.KOTP_PENDING_ISSUE_NOT_FOUND,
+      );
+
+      if (row.status === TEXT_STATUS.consumed) {
+        const user = await internalAdapter.findUserById(userId);
+        if (user?.phoneNumberHash !== row.phoneHash || !user.phoneVerifiedAt) {
+          return fail(
+            "NOT_FOUND",
+            KOTP_ERROR_CODES.KOTP_PENDING_ISSUE_NOT_FOUND,
+          );
+        }
+        return ctx.json(textVerifiedBody(user));
+      }
+
+      const issueId = defined(
+        row.issueId,
+        "NOT_FOUND",
+        KOTP_ERROR_CODES.KOTP_PENDING_ISSUE_NOT_FOUND,
+      );
+      // A successful check uses the prepaid balance, so rule out first what
+      // would stop the result from being saved.
+      const phone = await recoverPhone(endpoint, settings, row);
+      await assertPhoneAvailable(
+        adapter,
+        row.phoneHash,
+        userId,
+        settings.uniquePhone,
+      );
+      let result: Awaited<ReturnType<typeof otp.text.verify>>;
+      try {
+        result = await otp.text.verify({ issueId });
+      } catch (error) {
+        if (endsTextRow(row, error)) {
+          await moveRow(adapter, row, TEXT_STATUS.failed);
+        }
+        return mapTextFailure(error);
+      }
+      if (!result.verified) return ctx.json({ verified: false as const });
+      const user = await completeVerification(
+        endpoint,
+        settings,
+        row,
+        phone,
+        userId,
+      );
+      return ctx.json(textVerifiedBody(user));
+    },
+  );
+
+  const textEndpoints = { textIssue, textVerify };
+
   return {
     id: "k-otp",
     version,
-    endpoints: { issue, verify },
+    endpoints: {
+      issue,
+      verify,
+      ...(settings.text ? textEndpoints : {}),
+    } as { issue: typeof issue; verify: typeof verify } & (O extends {
+      text: true;
+    }
+      ? typeof textEndpoints
+      : unknown),
     schema: kotpSchema(settings),
     rateLimit: rateLimitRules(settings),
     $ERROR_CODES: KOTP_ERROR_CODES,
@@ -976,5 +1313,11 @@ const verifiedBody = (
   attemptsRemaining: result.attemptsRemaining,
   expiresAt: result.expiresAt,
   ...(result.verifiedAt ? { verifiedAt: result.verifiedAt } : {}),
+  userId: user.id,
+});
+
+const textVerifiedBody = (user: UserRow) => ({
+  verified: true as const,
+  verifiedAt: new Date(asTime(user.phoneVerifiedAt)).toISOString(),
   userId: user.id,
 });

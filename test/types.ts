@@ -27,6 +27,8 @@ void client.organization.list();
 void client.signIn.social({ provider: "google" });
 void client.signIn.magicLink({ email: "user@example.com" });
 
+// @ts-expect-error text is typed only with kotpClient({ text: true })
+void client.kOtp.text;
 // @ts-expect-error phoneNumber is required
 void client.kOtp.issue({});
 // @ts-expect-error phoneNumber must be a string
@@ -45,6 +47,25 @@ void client.signIn.social({ provider: 1 });
 void client.signIn.magicLink({});
 // @ts-expect-error email must be a string
 void client.signIn.magicLink({ email: 1 });
+
+const textClient = createAuthClient({
+  plugins: [organizationClient(), kotpClient({ text: true })],
+});
+
+void textClient.kOtp.issue({ phoneNumber: "010-1234-5678" });
+void textClient.kOtp.text.verify();
+void textClient.kOtp.text.verify({});
+void textClient.organization.list();
+void textClient.kOtp.text
+  .issue({ phoneNumber: "010-1234-5678" })
+  .then(({ data }) => {
+    const destination: string | undefined = data?.message?.destination;
+    const body: string | undefined = data?.message?.body;
+    void destination;
+    void body;
+  });
+// @ts-expect-error phoneNumber is required
+void textClient.kOtp.text.issue({});
 
 const auth = betterAuth({
   baseURL: "http://localhost:3000",
@@ -95,6 +116,28 @@ void client.getSession().then((session) => {
   void hash;
   void verifiedAt;
 });
+
+// @ts-expect-error the Text endpoints exist only with text: true
+void auth.api.textIssue;
+
+const textAuth = betterAuth({
+  plugins: [
+    kotp({
+      secretKey: "sk_example",
+      hashSecret: "test-hash-secret-value",
+      text: true,
+    }),
+  ],
+});
+
+void textAuth.api.issue({ body: { phoneNumber: "+821012345678" } });
+void textAuth.api.textIssue({
+  body: { phoneNumber: "+821012345678" },
+  headers: new Headers(),
+});
+void textAuth.api.textVerify({ headers: new Headers() });
+// @ts-expect-error phoneNumber is required
+void textAuth.api.textIssue({ body: {} });
 
 type Plugin = ReturnType<typeof kotp>;
 type Registry = BetterAuthPluginRegistry<unknown, unknown>;

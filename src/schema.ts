@@ -7,6 +7,32 @@ export const KOTP_ISSUE_MODEL = "kotpIssue";
 
 export const PENDING_COOKIE = "kotp_pending";
 
+/**
+ * Values of `kotpIssue.status`. Text rows have their own, and every lookup
+ * names the states it wants, so a code cannot complete a Text row and a text
+ * cannot complete a code row. Versions without Text never see Text rows.
+ */
+export const CODE_STATUS = {
+  unknown: "unknown",
+  issued: "issued",
+  failed: "failed",
+  consumed: "consumed",
+} as const;
+
+export const TEXT_STATUS = {
+  unknown: "text_unknown",
+  issued: "text_issued",
+  failed: "text_failed",
+  consumed: "text_consumed",
+} as const;
+
+export type StatusSet = typeof CODE_STATUS | typeof TEXT_STATUS;
+
+export type IssueStatus = StatusSet[keyof StatusSet];
+
+/** The only purpose K-OTP accepts for Text. */
+export const TEXT_PURPOSE = "signup";
+
 type PluginSchema = NonNullable<BetterAuthPlugin["schema"]>;
 
 export const kotpSchema = (options: { uniquePhone: boolean }) =>

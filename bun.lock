@@ -5,7 +5,7 @@
     "": {
       "name": "@k-otp/better-auth",
       "dependencies": {
-        "@k-otp/sdk": "^2.6.2",
+        "@k-otp/sdk": "^2.7.0",
         "zod": "^4.6.7",
       },
       "devDependencies": {
@@ -158,7 +158,7 @@
 
     "@jridgewell/trace-mapping": ["@jridgewell/trace-mapping@0.3.31", "", { "dependencies": { "@jridgewell/resolve-uri": "^3.1.0", "@jridgewell/sourcemap-codec": "^1.4.14" } }, "sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw=="],
 
-    "@k-otp/sdk": ["@k-otp/sdk@2.6.2", "", { "dependencies": { "@microsoft/kiota-abstractions": "1.0.0-preview.116", "@microsoft/kiota-bundle": "1.0.0-preview.116", "@microsoft/kiota-http-fetchlibrary": "1.0.0-preview.116", "@microsoft/kiota-serialization-form": "1.0.0-preview.116", "@microsoft/kiota-serialization-json": "1.0.0-preview.116", "@microsoft/kiota-serialization-multipart": "1.0.0-preview.116", "@microsoft/kiota-serialization-text": "1.0.0-preview.116", "@orpc/client": "^1.17.3", "@orpc/contract": "^1.17.3", "@orpc/openapi-client": "^1.17.3" }, "peerDependencies": { "react": ">=18", "svelte": ">=4", "vue": ">=3.3" }, "optionalPeers": ["react", "svelte", "vue"], "bin": { "k-otp": "dist/bin/k-otp.js" } }, "sha512-CNXtyAOkCIFZK/Yoj9wCEjrUTqoT9BN2lMWtn2TuqqrKhc8D3VPPJ3KeLWidv8bWCoDjYRkh7Cab6EaCWs4MYA=="],
+    "@k-otp/sdk": ["@k-otp/sdk@2.7.0", "", { "dependencies": { "@microsoft/kiota-abstractions": "1.0.0-preview.116", "@microsoft/kiota-bundle": "1.0.0-preview.116", "@microsoft/kiota-http-fetchlibrary": "1.0.0-preview.116", "@microsoft/kiota-serialization-form": "1.0.0-preview.116", "@microsoft/kiota-serialization-json": "1.0.0-preview.116", "@microsoft/kiota-serialization-multipart": "1.0.0-preview.116", "@microsoft/kiota-serialization-text": "1.0.0-preview.116", "@orpc/client": "^1.17.3", "@orpc/contract": "^1.17.3", "@orpc/openapi-client": "^1.17.3" }, "peerDependencies": { "react": ">=18", "svelte": ">=4", "vue": ">=3.3" }, "optionalPeers": ["react", "svelte", "vue"], "bin": { "k-otp": "dist/bin/k-otp.js" } }, "sha512-760C6kagYGWZGh0nFUEgXINxDaRCqek5XzZ7rgzXoJOcouxUrZwSLe51Ige9OnDbtZxv7qFLeJbXCrSPNrIuKA=="],
 
     "@microsoft/kiota-abstractions": ["@microsoft/kiota-abstractions@1.0.0-preview.116", "", { "dependencies": { "@opentelemetry/api": "^1.10.0", "@std-uritemplate/std-uritemplate": "^2.0.0", "tinyduration": "^3.3.0", "tslib": "^2.9.1" } }, "sha512-ySWp8eQrxzXOdJhip7vlvIED5BH+2IWbIen0GiizcArrT0E1yYc5pXK8MpsrVGg9EqyZsClWRIc5/LvE1ZWP9g=="],
 
