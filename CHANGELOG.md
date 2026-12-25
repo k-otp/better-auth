@@ -1,5 +1,22 @@
 # @k-otp/better-auth
 
+## 0.2.0 — 2026-12-25
+
+### Minor changes
+
+- [b4a7c83](https://github.com/k-otp/better-auth/commit/b4a7c83a77e2cc952e803238a54505adb49f6eed) Add K-OTP Text: with `text: true`, a signed-in user who is completing sign-up can verify a Korean mobile number by sending a text from it.
+  
+  It adds `POST /k-otp/text/issue` and `POST /k-otp/text/verify`, and `authClient.kOtp.text.issue` / `verify` with `kotpClient({ text: true })`. `verified: false` means the text has not arrived yet and is not an error. Text is for sign-up only, so `kotp()` refuses it with `mode: "signIn"`. It needs a live `sk_` key with the `otp:text:issue` and `otp:text:verify` scopes, an approved service name and prepaid Text balance, which is separate from credits. New error codes: `KOTP_TEXT_EXPIRED`, `KOTP_TEXT_BALANCE_EXHAUSTED`, `KOTP_TEXT_PHONE_UNSUPPORTED` and `KOTP_TEXT_LIVE_KEY_REQUIRED`.
+  
+  Off by default. No migration is needed, and codes work as before. Requires `@k-otp/sdk` 2.7.0. — Thanks @imjlk!
+
+### Patch changes
+
+- [c1cd836](https://github.com/k-otp/better-auth/commit/c1cd836a15fc1b5f154d48183e659a5a9aec7465) Update the phone verification plugin to K-OTP SDK 2.6.2 and verify compatibility with Better Auth 1.7.30. The Node.js minimum is 20.19.0, matching the SDK. The server plugin reports its installed package version. Node.js TypeScript projects now retain endpoint types with both ESM and CommonJS imports. — Thanks @imjlk!
+- [8d22577](https://github.com/k-otp/better-auth/commit/8d22577b106ed893a910aa194ac0ba77d931c6d1) Fix plugin type inference so `authClient.kOtp.issue` / `verify` stay typed, including next to `organizationClient()` and `magicLinkClient()`.
+  
+  `kotp()` and `kotpClient()` no longer widen to `BetterAuthPlugin`, which had erased those methods and sibling plugins. The registry key is `k-otp` (matching the plugin id), and `@better-auth/core` is a peer dependency (`^1.7.13`, the range Better Auth 1.7.13 pins and its published plugins peer) so the augmentation resolves when the installer does not hoist it. Error codes use Better Auth 1.7 `defineErrorCodes`. Paths are unchanged: `POST /k-otp/issue`, `POST /k-otp/verify`. — Thanks @imjlk!
+
 ## 0.1.0 — 2026-10-26
 
 ### Minor changes
