@@ -1,12 +1,11 @@
+import { kotp } from "@k-otp/better-auth";
+import { kotpClient } from "@k-otp/better-auth/client";
 import { betterAuth } from "better-auth";
 import { createAuthClient } from "better-auth/client";
 import {
   magicLinkClient,
   organizationClient,
 } from "better-auth/client/plugins";
-
-import { kotpClient } from "../dist/client";
-import { kotp } from "../dist/index";
 
 /**
  * Checks the published declarations, not the source. `ttsc` emits these

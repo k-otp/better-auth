@@ -7,7 +7,7 @@ codes delivered by KakaoTalk AlimTalk, with SMS fallback on by default. The
 code is never returned to your app and never logged.
 
 Peer dependency: `better-auth` `>=1.7.0 <2`. Runs on Cloudflare Workers, Bun,
-and Node.js 20+ (Web Crypto and `fetch` only).
+and Node.js 20.19+ (Web Crypto and `fetch` only).
 
 ## Install
 
@@ -141,8 +141,10 @@ Off by default. Trade-offs:
 Generate a migration with the Better Auth CLI after adding the plugin:
 
 ```bash
-npx @better-auth/cli@latest generate
+npx auth@1.7.30 generate
 ```
+
+Use the CLI version that matches your Better Auth installation. With the built-in Kysely adapter (including SQLite), apply the schema with `npx auth@1.7.30 migrate`. For Prisma or Drizzle, apply the generated schema with your ORM’s migration tool.
 
 User fields (all `input: false`; clients cannot set them):
 

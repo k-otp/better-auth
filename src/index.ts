@@ -1,16 +1,20 @@
 import type {} from "@better-auth/core";
 
-import { kotpClient } from "./client";
-import { KOTP_ERROR_CODES, type KotpError, type KotpErrorCode } from "./errors";
+import { kotpClient } from "./client.js";
+import {
+  KOTP_ERROR_CODES,
+  type KotpError,
+  type KotpErrorCode,
+} from "./errors.js";
 import {
   hashPhoneNumber,
   InvalidPhoneNumberError,
   normalizeKoreanE164,
   readEncryptedPhone,
-} from "./phone";
-import { kotp } from "./plugin";
-import { KOTP_ISSUE_MODEL } from "./schema";
-import type { KotpMode, KotpOptions, KotpRateRule } from "./types";
+} from "./phone.js";
+import { kotp } from "./plugin.js";
+import { KOTP_ISSUE_MODEL } from "./schema.js";
+import type { KotpMode, KotpOptions, KotpRateRule } from "./types.js";
 
 export {
   hashPhoneNumber,

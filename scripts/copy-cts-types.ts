@@ -1,4 +1,10 @@
-import { copyFileSync, mkdirSync, readdirSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, relative } from "node:path";
 
 const source = ".cache/dts";
@@ -15,7 +21,12 @@ const walk = (dir: string): void => {
     const target = join(dest, relative(source, from));
     mkdirSync(dirname(target), { recursive: true });
     copyFileSync(from, target);
-    copyFileSync(from, `${target.slice(0, -5)}.d.cts`);
+    // NodeNext resolves .cjs specifiers to the matching .d.cts declarations.
+    const cjs = readFileSync(from, "utf8").replace(
+      /(from "\.{1,2}\/[^"]+)\.js"/g,
+      '$1.cjs"',
+    );
+    writeFileSync(`${target.slice(0, -5)}.d.cts`, cjs);
   }
 };
 

@@ -1,4 +1,4 @@
-import { KOTP_ERROR_CODES } from "./errors";
+import { KOTP_ERROR_CODES } from "./errors.js";
 
 /** Thrown when a number cannot be normalized. The message never echoes the input. */
 export class InvalidPhoneNumberError extends Error {
