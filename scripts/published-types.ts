@@ -30,6 +30,16 @@ void client.signIn.social({});
 // @ts-expect-error email is required
 void client.signIn.magicLink({});
 
+const textClient = createAuthClient({
+  plugins: [organizationClient(), kotpClient({ text: true })],
+});
+
+void textClient.kOtp.issue({ phoneNumber: "010-1234-5678" });
+void textClient.kOtp.text.issue({ phoneNumber: "010-1234-5678" });
+void textClient.kOtp.text.verify();
+// @ts-expect-error text is typed only with kotpClient({ text: true })
+void client.kOtp.text;
+
 const auth = betterAuth({
   baseURL: "http://localhost:3000",
   secret: "better-auth-secret-that-is-long-enough-for-validation-test",
@@ -46,3 +56,18 @@ void auth.api.verify({ body: { code: "123456" } });
 
 // @ts-expect-error phoneNumber is required
 void auth.api.issue({ body: {} });
+
+const textAuth = betterAuth({
+  plugins: [
+    kotp({
+      secretKey: "sk_example",
+      hashSecret: "test-hash-secret-value",
+      text: true,
+    }),
+  ],
+});
+
+void textAuth.api.textIssue({ body: { phoneNumber: "+821012345678" } });
+void textAuth.api.textVerify({ headers: new Headers() });
+// @ts-expect-error the Text endpoints exist only with text: true
+void auth.api.textIssue;

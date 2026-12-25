@@ -40,6 +40,13 @@ const KOTP_ERROR_MESSAGES = {
   KOTP_FORBIDDEN: "K-OTP refused the API key for this operation.",
   KOTP_ENCRYPT_FAILED:
     "The encrypt hook failed. The phone number was not stored.",
+  KOTP_TEXT_BALANCE_EXHAUSTED:
+    "The prepaid K-OTP Text balance is empty. Top it up, then retry the same action.",
+  KOTP_TEXT_EXPIRED: "The time to verify by text is over. Start again.",
+  KOTP_TEXT_PHONE_UNSUPPORTED:
+    "Verification by text needs a Korean mobile number (010 and eight digits).",
+  KOTP_TEXT_LIVE_KEY_REQUIRED:
+    "K-OTP Text has no test mode. Use a live sk_ key.",
 } as const;
 
 export type KotpErrorCode = keyof typeof KOTP_ERROR_MESSAGES;

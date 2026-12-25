@@ -20,7 +20,11 @@ row only when the app passes `encrypt`.
   data, or code copied from private repositories.
 - Do not push, publish to npm, or create GitHub releases unless the user
   explicitly asks. The owner publishes after review.
-- Never log a phone number or an OTP code. Error messages stay static.
+- Never log a phone number, an OTP code, or the message or issue id of a Text.
+  Error messages stay static.
+- K-OTP Text (`text: true`) is for sign-up only. Never allow it with
+  `mode: "signIn"`, and keep its `kotpIssue` rows on the `TEXT_STATUS` values so
+  a code and a text cannot complete each other.
 - `secretKey` is an `sk_` key and stays on the server. Do not import the root
   entry from browser code; use `@k-otp/better-auth/client`.
 - Web Crypto only. No `node:` imports. The package must keep working on
@@ -48,5 +52,6 @@ sampo add -p npm/@k-otp/better-auth -b patch -m "Fix ..."
 
 ## Publishing
 
-See `docs/releasing.md`. The Release workflow publishes only when the
-`NPM_TOKEN` repository secret is set. Do not add that secret yourself.
+See `docs/releasing.md`. The Release workflow publishes through npm
+Trusted Publishing (OIDC), only when the `NPM_TRUSTED_PUBLISHING` repository
+variable is `true`. Do not add an npm token.

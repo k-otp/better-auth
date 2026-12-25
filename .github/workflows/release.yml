@@ -1,7 +1,7 @@
 name: Release
 
-# Pending changesets go through a release PR. After it merges, the repository
-# npm token enables publishing the reviewed version with provenance.
+# Pending changesets go through a release PR. After it merges, npm Trusted
+# Publishing (OIDC) publishes the reviewed version with provenance. No npm token.
 
 on:
   push:
@@ -33,7 +33,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup Node (npm provenance)
+      - name: Setup Node (npm OIDC)
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -73,17 +73,17 @@ jobs:
             *) echo "::error::npm returned HTTP $status for ${name}@${version}"; exit 1 ;;
           esac
 
-      - name: Token gate
+      - name: Trusted publishing gate
         if: steps.publish_check.outputs.should_publish == 'true'
         id: gate
         env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          TRUSTED_PUBLISHING: ${{ vars.NPM_TRUSTED_PUBLISHING }}
         run: |
-          if [[ -n "${NPM_TOKEN:-}" ]]; then
+          if [[ "${TRUSTED_PUBLISHING:-}" == "true" ]]; then
             echo "enabled=true" >>"$GITHUB_OUTPUT"
           else
             echo "enabled=false" >>"$GITHUB_OUTPUT"
-            echo "::warning::Set the NPM_TOKEN repository secret to publish the reviewed version. See docs/releasing.md."
+            echo "::warning::Set the NPM_TRUSTED_PUBLISHING repository variable to true to publish the reviewed version. See docs/releasing.md."
           fi
 
       - name: Run Sampo (release PR)
@@ -123,15 +123,14 @@ jobs:
           bun run check
           bun run test:pack
 
-      - name: Publish package (npm provenance)
+      - name: Publish package (npm OIDC)
         if: ${{ steps.publish_check.outputs.should_publish == 'true' && steps.gate.outputs.enabled == 'true' }}
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           tarball="$(bun pm pack --quiet)"
-          npm publish "$tarball" --access public --provenance
+          npm publish "$tarball" --access public
           version="$(node -p "require('./package.json').version")"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

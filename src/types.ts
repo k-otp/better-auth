@@ -42,6 +42,13 @@ export type KotpOptions = {
    */
   mode?: KotpMode;
   /**
+   * `true` adds K-OTP Text: the person sends a text from their own phone and
+   * K-OTP checks the sending number. For sign-up only, so it cannot be
+   * combined with `mode: "signIn"`. Needs a live `sk_` key with the
+   * `otp:text:issue` and `otp:text:verify` scopes. Off by default.
+   */
+  text?: boolean;
+  /**
    * Unique constraint on `user.phoneNumberHash`. Recommended, and required
    * in practice for `signIn` so a number maps to one account. Null hashes
    * (users who have not verified) do not collide.
@@ -60,7 +67,7 @@ export type KotpOptions = {
   /**
    * Better Auth per-path rate limits (window in seconds). `false` omits
    * that rule. Defaults: issue 5/60s, verify 10/60s. This is in addition
-   * to `cooldownSeconds`.
+   * to `cooldownSeconds`. The Text paths use the same rules, counted apart.
    */
   rateLimit?: {
     issue?: KotpRateRule | false;
@@ -99,6 +106,7 @@ export type ResolvedKotpOptions = {
   ttlSeconds: number | undefined;
   maxAttempts: number | undefined;
   mode: KotpMode;
+  text: boolean;
   uniquePhone: boolean;
   encrypt: KotpOptions["encrypt"];
   normalizePhone: (phone: string) => string;

@@ -128,6 +128,14 @@ const cookieJar = (auth: HandlerAuth): FetchImpl => {
   };
 };
 
+/** A client with its own cookies, so each one is a separate person. */
+const connect = (auth: HandlerAuth) =>
+  createAuthClient({
+    baseURL: "http://localhost:3000/api/auth",
+    plugins: [kotpClient({ text: true })],
+    fetchOptions: { customFetchImpl: cookieJar(auth) },
+  });
+
 const boot = (options: Partial<KotpOptions> & { fetch: FetchImpl }) => {
   const db: Record<string, unknown[]> = {
     user: [],
@@ -153,16 +161,11 @@ const boot = (options: Partial<KotpOptions> & { fetch: FetchImpl }) => {
       }),
     ],
   });
-  const client = createAuthClient({
-    baseURL: "http://localhost:3000/api/auth",
-    plugins: [kotpClient()],
-    fetchOptions: { customFetchImpl: cookieJar(auth) },
-  });
-  return { auth, client, db };
+  return { auth, client: connect(auth), db };
 };
 
 const signUp = async (
-  client: ReturnType<typeof boot>["client"],
+  client: Pick<ReturnType<typeof connect>, "signUp">,
   email: string,
 ) => {
   const result = await client.signUp.email({
@@ -448,5 +451,544 @@ describe("kotp plugin", () => {
     expect(seen).toEqual([
       `signIn:${await hashPhoneNumber(E164, HASH_SECRET)}:${E164}`,
     ]);
+  });
+});
+
+const LIVE_KEY = "sk_not_a_real_key";
+const TEXT_ID = `txt_${"ab".repeat(16)}`;
+const TEXT_MESSAGE = { destination: "00000000", body: "K7P4-X9NM" };
+
+const textIssued = (options: { action?: boolean } = {}): Response =>
+  json(200, {
+    issueId: TEXT_ID,
+    receiveExpiresAt: new Date(Date.now() + 180_000).toISOString(),
+    ...(options.action === false
+      ? {}
+      : { action: { type: "compose_text", ...TEXT_MESSAGE } }),
+  });
+
+const conflict = (reason: string): Response =>
+  errorEnvelope(409, "CONFLICT", "Conflict", { reason });
+
+type Reply = () => Response | Promise<Response>;
+
+/** Fake K-OTP. Reassign `text.issue` / `text.verify` to change its answers. */
+const bootText = (options: Partial<KotpOptions> = {}) => {
+  const text: { issue: Reply; verify: Reply } = {
+    issue: () => textIssued(),
+    verify: () => json(200, { verified: true }),
+  };
+  const { fetch, calls } = mockFetch((call) => {
+    if (call.url.endsWith("/v1/text/issue")) return text.issue();
+    if (call.url.endsWith("/v1/text/verify")) return text.verify();
+    if (call.url.endsWith("/v1/issue")) return json(200, ISSUE);
+    return json(200, {
+      issueId: ISSUE.issueId,
+      verified: true,
+      attemptsRemaining: 4,
+      expiresAt: ISSUE.expiresAt,
+    });
+  });
+  const app = boot({ secretKey: LIVE_KEY, text: true, fetch, ...options });
+  const callsTo = (path: string) =>
+    calls.filter((call) => new URL(call.url).pathname === `/v1${path}`);
+  return {
+    ...app,
+    text,
+    calls,
+    callsTo,
+    keys: () =>
+      callsTo("/text/issue").map((call) => call.headers.get("idempotency-key")),
+    rows: () => app.db.kotpIssue as Record<string, unknown>[],
+    user: (email: string) =>
+      (app.db.user as Record<string, unknown>[]).find(
+        (user) => user.email === email,
+      ),
+  };
+};
+
+describe("K-OTP Text", () => {
+  test("the person's text verifies the number once", async () => {
+    const seen: string[] = [];
+    const app = bootText({
+      encrypt: () => "enc-v1",
+      onVerified: ({ phone, phoneHash, mode }) => {
+        seen.push(`${mode}:${phoneHash}:${phone}`);
+      },
+    });
+    await signUp(app.client, "text@example.com");
+    const issued = await app.client.kOtp.text.issue({ phoneNumber: PHONE });
+    expect(issued.error).toBeNull();
+    expect(Object.keys(issued.data ?? {}).sort()).toEqual([
+      "expiresAt",
+      "message",
+    ]);
+    expect(issued.data?.message).toEqual(TEXT_MESSAGE);
+    expect(JSON.stringify(issued.data)).not.toContain(TEXT_ID);
+    const [request] = app.callsTo("/text/issue");
+    expect(request?.body).toMatchObject({
+      phoneNumber: "01012345678",
+      purpose: "signup",
+    });
+    expect(request?.headers.get("authorization")).toBe(`Bearer ${LIVE_KEY}`);
+
+    const verified = await app.client.kOtp.text.verify();
+    expect(verified.error).toBeNull();
+    expect(verified.data?.verified).toBe(true);
+    expect(app.callsTo("/text/verify")[0]?.body).toEqual({ issueId: TEXT_ID });
+    const phoneHash = await hashPhoneNumber(E164, HASH_SECRET);
+    const user = app.user("text@example.com");
+    expect(user?.phoneNumberHash).toBe(phoneHash);
+    expect(user?.phoneVerifiedAt).toBeTruthy();
+    expect(user?.phoneNumberEncrypted).toBe("enc-v1");
+    expect(app.rows()).toHaveLength(1);
+    expect(app.rows()[0]).toMatchObject({
+      status: "text_consumed",
+      phoneSeal: null,
+    });
+    expect(JSON.stringify(app.rows())).not.toContain(TEXT_MESSAGE.body);
+    expect(JSON.stringify(app.rows())).not.toContain("12345678");
+
+    const again = await app.client.kOtp.text.verify({});
+    expect(again.data).toEqual(verified.data);
+    expect(app.callsTo("/text/verify")).toHaveLength(1);
+    expect(seen).toEqual([`verify:${phoneHash}:${E164}`]);
+  });
+
+  test("a text that has not arrived is not an error", async () => {
+    const app = bootText();
+    app.text.verify = () => json(200, { verified: false });
+    await signUp(app.client, "wait@example.com");
+    await app.client.kOtp.text.issue({ phoneNumber: PHONE });
+    for (let i = 0; i < 2; i++) {
+      const waiting = await app.client.kOtp.text.verify();
+      expect(waiting.error).toBeNull();
+      expect(waiting.data).toEqual({ verified: false });
+    }
+    expect(app.user("wait@example.com")?.phoneVerifiedAt ?? null).toBeNull();
+    expect(app.rows()[0]?.status).toBe("text_issued");
+    app.text.verify = () => json(200, { verified: true });
+    expect((await app.client.kOtp.text.verify()).data?.verified).toBe(true);
+    expect(app.user("wait@example.com")?.phoneVerifiedAt).toBeTruthy();
+  });
+
+  test("concurrent checks verify once", async () => {
+    let notified = 0;
+    const app = bootText({
+      onVerified: () => {
+        notified += 1;
+      },
+    });
+    let waiting = 0;
+    let release = () => {};
+    const bothArrived = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    app.text.verify = async () => {
+      waiting += 1;
+      if (waiting === 2) release();
+      await bothArrived;
+      return json(200, { verified: true });
+    };
+    await signUp(app.client, "twice@example.com");
+    await app.client.kOtp.text.issue({ phoneNumber: PHONE });
+    const results = await Promise.all([
+      app.client.kOtp.text.verify(),
+      app.client.kOtp.text.verify(),
+    ]);
+    expect(results.map((result) => result.data?.verified)).toEqual([
+      true,
+      true,
+    ]);
+    expect(notified).toBe(1);
+  });
+
+  test("needs the session that started it", async () => {
+    const app = bootText();
+    const other = connect(app.auth);
+    expect(
+      (await other.kOtp.text.issue({ phoneNumber: PHONE })).error?.code,
+    ).toBe("KOTP_SESSION_REQUIRED");
+    expect((await other.kOtp.text.verify()).error?.code).toBe(
+      "KOTP_SESSION_REQUIRED",
+    );
+    await signUp(app.client, "owner@example.com");
+    await signUp(other, "other@example.com");
+    await app.client.kOtp.text.issue({ phoneNumber: PHONE });
+    expect((await other.kOtp.text.verify()).error?.code).toBe(
+      "KOTP_PENDING_ISSUE_NOT_FOUND",
+    );
+    expect(app.callsTo("/text/verify")).toHaveLength(0);
+    expect(app.user("other@example.com")?.phoneVerifiedAt ?? null).toBeNull();
+  });
+
+  test("an attempt that is over needs a new start", async () => {
+    const cases = [
+      [() => conflict("receive_expired"), "KOTP_TEXT_EXPIRED", 400],
+      [() => conflict("confirm_expired"), "KOTP_TEXT_EXPIRED", 400],
+      [
+        () => errorEnvelope(404, "NOT_FOUND", "Request not found."),
+        "KOTP_NOT_FOUND",
+        404,
+      ],
+    ] as const;
+    for (const [reply, code, status] of cases) {
+      const app = bootText();
+      app.text.verify = reply;
+      await signUp(app.client, "late@example.com");
+      await app.client.kOtp.text.issue({ phoneNumber: PHONE });
+      const late = await app.client.kOtp.text.verify();
+      expect(late.error).toMatchObject({ code, status });
+      expect(app.rows()[0]).toMatchObject({
+        status: "text_failed",
+        phoneSeal: null,
+      });
+      expect((await app.client.kOtp.text.verify()).error?.code).toBe(
+        "KOTP_PENDING_ISSUE_NOT_FOUND",
+      );
+      await app.client.kOtp.text.issue({ phoneNumber: PHONE });
+      const [first, second] = app.keys();
+      expect(second).toBeTruthy();
+      expect(second).not.toBe(first);
+    }
+  });
+
+  test("an empty balance keeps the attempt", async () => {
+    const app = bootText();
+    await signUp(app.client, "balance@example.com");
+    app.text.issue = () => conflict("insufficient_balance");
+    const refused = await app.client.kOtp.text.issue({ phoneNumber: PHONE });
+    expect(refused.error).toMatchObject({
+      code: "KOTP_TEXT_BALANCE_EXHAUSTED",
+      status: 402,
+    });
+    app.text.issue = () => textIssued();
+    await app.client.kOtp.text.issue({ phoneNumber: PHONE });
+    const [first, second] = app.keys();
+    expect(second).toBe(first);
+
+    app.text.verify = () => conflict("insufficient_balance");
+    expect((await app.client.kOtp.text.verify()).error?.code).toBe(
+      "KOTP_TEXT_BALANCE_EXHAUSTED",
+    );
+    app.text.verify = () => json(200, { verified: true });
+    expect((await app.client.kOtp.text.verify()).data?.verified).toBe(true);
+  });
+
+  test("an unknown outcome is retried with the same key", async () => {
+    const app = bootText({ cooldownSeconds: 60 });
+    await signUp(app.client, "unknown@example.com");
+    const replies: Reply[] = [
+      () => {
+        throw new TypeError("network down");
+      },
+      () => errorEnvelope(500, "INTERNAL_SERVER_ERROR", "error"),
+      () =>
+        errorEnvelope(503, "SERVICE_UNAVAILABLE", "paused", {
+          reason: "service_paused",
+        }),
+    ];
+    for (const reply of replies) {
+      app.text.issue = reply;
+      const failed = await app.client.kOtp.text.issue({ phoneNumber: PHONE });
+      expect(failed.error).toMatchObject({
+        code: "KOTP_UNAVAILABLE",
+        status: 503,
+        retryable: true,
+      });
+    }
+    app.text.issue = () => textIssued();
+    const issued = await app.client.kOtp.text.issue({ phoneNumber: PHONE });
+    expect(issued.data?.message).toEqual(TEXT_MESSAGE);
+    expect(app.keys()).toHaveLength(4);
+    expect(new Set(app.keys()).size).toBe(1);
+    expect(app.rows()).toHaveLength(1);
+
+    app.text.verify = replies[0] as Reply;
+    expect((await app.client.kOtp.text.verify()).error).toMatchObject({
+      code: "KOTP_UNAVAILABLE",
+      retryable: true,
+    });
+    app.text.verify = () => json(200, { verified: true });
+    expect((await app.client.kOtp.text.verify()).data?.verified).toBe(true);
+  });
+
+  test("a reload shows the same message until the text arrives", async () => {
+    const app = bootText({ cooldownSeconds: 60 });
+    await signUp(app.client, "reload@example.com");
+    const first = await app.client.kOtp.text.issue({ phoneNumber: PHONE });
+    const reload = await app.client.kOtp.text.issue({ phoneNumber: PHONE });
+    expect(reload.data?.message).toEqual(first.data?.message);
+    app.text.issue = () => textIssued({ action: false });
+    const arrived = await app.client.kOtp.text.issue({ phoneNumber: PHONE });
+    expect(arrived.error).toBeNull();
+    expect(arrived.data?.message).toBeNull();
+    expect(new Set(app.keys()).size).toBe(1);
+    expect(app.rows()).toHaveLength(1);
+    expect((await app.client.kOtp.text.verify()).data?.verified).toBe(true);
+
+    // Once it is verified, another start is a new attempt.
+    expect(
+      (await app.client.kOtp.text.issue({ phoneNumber: PHONE })).error?.code,
+    ).toBe("KOTP_COOLDOWN");
+
+    const other = connect(app.auth);
+    await signUp(other, "same-number@example.com");
+    const blocked = await other.kOtp.text.issue({ phoneNumber: PHONE });
+    expect(blocked.error).toMatchObject({ code: "KOTP_COOLDOWN", status: 429 });
+  });
+
+  test("a recovered attempt nobody saw starts over", async () => {
+    const app = bootText();
+    await signUp(app.client, "lost@example.com");
+    app.text.issue = () => {
+      throw new TypeError("network down");
+    };
+    await app.client.kOtp.text.issue({ phoneNumber: PHONE });
+    app.text.issue = () => textIssued({ action: false });
+    expect(
+      (await app.client.kOtp.text.issue({ phoneNumber: PHONE })).error?.code,
+    ).toBe("KOTP_TEXT_EXPIRED");
+    app.text.issue = () => textIssued();
+    const fresh = await app.client.kOtp.text.issue({ phoneNumber: PHONE });
+    expect(fresh.data?.message).toEqual(TEXT_MESSAGE);
+    const [first, second, third] = app.keys();
+    expect(second).toBe(first);
+    expect(third).not.toBe(first);
+  });
+
+  test("the last number entered is the one that is checked", async () => {
+    const other = "010-8765-4321";
+    const app = bootText();
+    const ids = ["a", "b", "c"].map((digit) => `txt_${digit.repeat(32)}`);
+    let next = 0;
+    const start = async (phoneNumber: string) => {
+      const result = await app.client.kOtp.text.issue({ phoneNumber });
+      // Rows are ordered by time, so keep them apart.
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return result;
+    };
+    await signUp(app.client, "typo@example.com");
+    app.text.issue = () => {
+      throw new TypeError("network down");
+    };
+    await start(PHONE);
+    app.text.issue = async () =>
+      json(200, { ...(await textIssued().json()), issueId: ids[next++] });
+    await start(other);
+    app.text.verify = () => json(200, { verified: false });
+    await start(PHONE); // the first try again, now the latest
+    await app.client.kOtp.text.verify();
+    await start(other); // its earlier text is no longer the latest
+    app.text.verify = () => json(200, { verified: true });
+    expect((await app.client.kOtp.text.verify()).data?.verified).toBe(true);
+    // Older attempts still wait, but the finished one answers a repeat.
+    expect((await app.client.kOtp.text.verify()).data?.verified).toBe(true);
+    expect(app.callsTo("/text/verify").map((call) => call.body)).toEqual([
+      { issueId: ids[1] },
+      { issueId: ids[2] },
+    ]);
+    const [first, second, third, fourth] = app.keys();
+    expect(third).toBe(first);
+    expect(new Set([first, second, fourth]).size).toBe(3);
+    expect(app.user("typo@example.com")?.phoneNumberHash).toBe(
+      await hashPhoneNumber("+821087654321", HASH_SECRET),
+    );
+  });
+
+  test("a code and a text never complete each other", async () => {
+    const app = bootText({ cooldownSeconds: 60 });
+    const other = connect(app.auth);
+    await signUp(app.client, "code@example.com");
+    await signUp(other, "text@example.com");
+    expect(
+      (await app.client.kOtp.issue({ phoneNumber: PHONE })).error,
+    ).toBeNull();
+    expect((await app.client.kOtp.text.verify()).error?.code).toBe(
+      "KOTP_PENDING_ISSUE_NOT_FOUND",
+    );
+    expect(app.callsTo("/text/verify")).toHaveLength(0);
+
+    // The code's cooldown does not block a text for the same number.
+    expect(
+      (await other.kOtp.text.issue({ phoneNumber: PHONE })).error,
+    ).toBeNull();
+    expect((await other.kOtp.verify({ code: CODE })).error?.code).toBe(
+      "KOTP_PENDING_ISSUE_NOT_FOUND",
+    );
+    expect(app.callsTo("/verify")).toHaveLength(0);
+    expect((await other.kOtp.text.verify()).data?.verified).toBe(true);
+    // Nor does a finished text answer for a code.
+    expect((await other.kOtp.verify({ code: CODE })).error?.code).toBe(
+      "KOTP_PENDING_ISSUE_NOT_FOUND",
+    );
+
+    // With both waiting for one person, each check uses its own.
+    await app.client.kOtp.text.issue({ phoneNumber: "010-8765-4321" });
+    expect((await app.client.kOtp.verify({ code: CODE })).error).toBeNull();
+    expect(app.callsTo("/verify").map((call) => call.body)).toEqual([
+      { issueId: ISSUE.issueId, code: CODE },
+    ]);
+    expect(app.rows().map((row) => row.status)).toEqual([
+      "consumed",
+      "text_consumed",
+      "text_issued",
+    ]);
+  });
+
+  test("a number taken meanwhile is refused before the balance is used", async () => {
+    const app = bootText({ uniquePhone: true });
+    const other = connect(app.auth);
+    await signUp(app.client, "first@example.com");
+    await signUp(other, "second@example.com");
+    await app.client.kOtp.text.issue({ phoneNumber: PHONE });
+    await other.kOtp.text.issue({ phoneNumber: PHONE });
+    expect((await other.kOtp.text.verify()).data?.verified).toBe(true);
+    expect((await app.client.kOtp.text.verify()).error?.code).toBe(
+      "KOTP_PHONE_IN_USE",
+    );
+    expect(app.callsTo("/text/verify")).toHaveLength(1);
+  });
+
+  test("a failing encrypt hook leaves the attempt usable", async () => {
+    let broken = true;
+    const app = bootText({
+      encrypt: () => {
+        if (broken) throw new Error("kms down");
+        return "enc-v1";
+      },
+    });
+    await signUp(app.client, "kms@example.com");
+    await app.client.kOtp.text.issue({ phoneNumber: PHONE });
+    expect((await app.client.kOtp.text.verify()).error?.code).toBe(
+      "KOTP_ENCRYPT_FAILED",
+    );
+    expect(app.user("kms@example.com")?.phoneVerifiedAt ?? null).toBeNull();
+    broken = false;
+    expect((await app.client.kOtp.text.verify()).data?.verified).toBe(true);
+  });
+
+  test("a finished check does not outlive the app's own reset", async () => {
+    const app = bootText();
+    await signUp(app.client, "reset@example.com");
+    await app.client.kOtp.text.issue({ phoneNumber: PHONE });
+    await app.client.kOtp.text.verify();
+    const user = app.user("reset@example.com");
+    if (user) user.phoneVerifiedAt = null;
+    expect((await app.client.kOtp.text.verify()).error?.code).toBe(
+      "KOTP_PENDING_ISSUE_NOT_FOUND",
+    );
+  });
+
+  test("a refused key or a rate limit keeps instructions already shown", async () => {
+    const app = bootText();
+    await signUp(app.client, "scope@example.com");
+    const forbidden = () => errorEnvelope(403, "FORBIDDEN", "Forbidden");
+    app.text.issue = forbidden;
+    expect(
+      (await app.client.kOtp.text.issue({ phoneNumber: PHONE })).error,
+    ).toMatchObject({ code: "KOTP_FORBIDDEN", status: 403 });
+    expect(app.rows()[0]).toMatchObject({
+      status: "text_failed",
+      phoneSeal: null,
+    });
+    app.text.issue = () => textIssued();
+    await app.client.kOtp.text.issue({ phoneNumber: PHONE });
+    app.text.verify = forbidden;
+    expect((await app.client.kOtp.text.verify()).error?.code).toBe(
+      "KOTP_FORBIDDEN",
+    );
+    app.text.verify = () =>
+      errorEnvelope(429, "TOO_MANY_REQUESTS", "slow down", {
+        limit: "perIssue",
+        policy: "platform",
+        retryAfterMs: 3000,
+      });
+    expect((await app.client.kOtp.text.verify()).error).toMatchObject({
+      code: "KOTP_RATE_LIMITED",
+      retryAfter: 3,
+    });
+    app.text.verify = () => json(200, { verified: true });
+    expect((await app.client.kOtp.text.verify()).data?.verified).toBe(true);
+  });
+
+  test("refuses what Text does not support", async () => {
+    const app = bootText();
+    await signUp(app.client, "unsupported@example.com");
+    for (const phoneNumber of ["+1 415 555 2671", "02-1234-5678"]) {
+      expect(
+        (await app.client.kOtp.text.issue({ phoneNumber })).error?.code,
+      ).toBe("KOTP_TEXT_PHONE_UNSUPPORTED");
+    }
+    expect(app.calls).toHaveLength(0);
+    app.text.issue = () =>
+      json(200, {
+        issueId: TEXT_ID,
+        receiveExpiresAt: new Date(Date.now() + 180_000).toISOString(),
+        action: { type: "simulate" },
+      });
+    expect(
+      (await app.client.kOtp.text.issue({ phoneNumber: PHONE })).error?.code,
+    ).toBe("KOTP_REJECTED");
+    expect(app.rows()[0]?.status).toBe("text_failed");
+  });
+
+  test("a test key is refused before anything is stored or sent", async () => {
+    const app = bootText({ secretKey: API_KEY });
+    await signUp(app.client, "testkey@example.com");
+    for (const result of [
+      await app.client.kOtp.text.issue({ phoneNumber: PHONE }),
+      await app.client.kOtp.text.verify(),
+    ]) {
+      expect(result.error).toMatchObject({
+        code: "KOTP_TEXT_LIVE_KEY_REQUIRED",
+        status: 403,
+      });
+    }
+    expect(app.calls).toHaveLength(0);
+    expect(app.rows()).toHaveLength(0);
+    // Codes keep working with the same key.
+    expect(
+      (await app.client.kOtp.issue({ phoneNumber: PHONE })).error,
+    ).toBeNull();
+  });
+
+  test("cannot be enabled for sign-in", () => {
+    expect(() =>
+      kotp({
+        secretKey: LIVE_KEY,
+        hashSecret: HASH_SECRET,
+        mode: "signIn",
+        text: true,
+      }),
+    ).toThrow(/text cannot be combined with mode: "signIn".*sign-up only/);
+  });
+
+  test("is absent unless enabled", async () => {
+    const app = bootText({ text: false });
+    await signUp(app.client, "off@example.com");
+    expect(
+      (await app.client.kOtp.text.issue({ phoneNumber: PHONE })).error?.status,
+    ).toBe(404);
+    expect((await app.client.kOtp.text.verify()).error?.status).toBe(404);
+    expect(app.calls).toHaveLength(0);
+    const options = { secretKey: LIVE_KEY, hashSecret: HASH_SECRET };
+    expect(Object.keys(kotp(options).endpoints)).toEqual(["issue", "verify"]);
+    expect(kotp({ ...options, text: true }).schema).toEqual(
+      kotp(options).schema,
+    );
+  });
+
+  test("shares the rate-limit rules", () => {
+    const { rateLimit } = kotp({
+      secretKey: LIVE_KEY,
+      hashSecret: HASH_SECRET,
+      text: true,
+      rateLimit: { issue: { window: 30, max: 2 }, verify: false },
+    });
+    const ruleFor = (path: string) =>
+      rateLimit?.find((rule) => rule.pathMatcher(path));
+    expect(ruleFor("/k-otp/text/issue")).toMatchObject({ window: 30, max: 2 });
+    expect(ruleFor("/k-otp/text/verify")).toBeUndefined();
   });
 });

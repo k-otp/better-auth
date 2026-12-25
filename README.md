@@ -4,7 +4,8 @@
 
 Better Auth plugin for [K-OTP](https://k-otp.dev): issue and verify phone OTP
 codes delivered by KakaoTalk AlimTalk, with SMS fallback on by default. The
-code is never returned to your app and never logged.
+code is never returned to your app and never logged. At sign-up it can also
+check a number by [a text the person sends](#text-sign-up-only) (opt-in).
 
 Peer dependency: `better-auth` `>=1.7.0 <2`. Runs on Cloudflare Workers, Bun,
 and Node.js 20.19+ (Web Crypto and `fetch` only).
@@ -99,15 +100,99 @@ root entry loads the server plugin.
 | `ttlSeconds` | K-OTP default 180 | 30–600. |
 | `maxAttempts` | K-OTP default 5 | 1–10. |
 | `mode` | `"verify"` | `"signIn"` opts into passwordless sign-in. |
+| `text` | `false` | `true` adds [K-OTP Text](#text-sign-up-only). Refused with `mode: "signIn"`. |
 | `uniquePhone` | `false` | Unique constraint on `phoneNumberHash`. Use `true` for sign-in. |
 | `encrypt` | omitted | Called only on success, with the E.164 number. Ciphertext is stored. |
 | `normalizePhone` | Korean `+82` helper | Must return E.164. |
 | `cooldownSeconds` | `60` | Per number, after a successful issue. `0` disables. |
-| `rateLimit` | issue 5/60s, verify 10/60s | Better Auth path rules (`window` in seconds). `false` omits a rule. |
+| `rateLimit` | issue 5/60s, verify 10/60s | Better Auth path rules (`window` in seconds). `false` omits a rule. The Text paths use the same rules, counted separately. |
 | `onVerified` | omitted | `{ user, phoneHash, phone, mode }`. Do not log `phone`. |
 | `fetch` | `globalThis.fetch` | Tests and proxies. |
 | `signIn.getTempEmail` | `${hash}@users.phone.k-otp.invalid` | Not a mailbox. |
 | `signIn.getTempName` | `K-OTP user` | No phone number in the name. |
+
+## Text (sign-up only)
+
+With K-OTP Text no code is sent. The person sends a short text from their own
+phone, and K-OTP checks the sending number. It is off by default:
+
+```ts
+// server
+kotp({
+  secretKey: process.env.KOTP_SECRET_KEY!, // live sk_ key
+  hashSecret: process.env.KOTP_HASH_SECRET!,
+  text: true,
+})
+
+// client: adds the types of kOtp.text
+kotpClient({ text: true })
+```
+
+| Method | Path | Body | Client |
+| --- | --- | --- | --- |
+| POST | `/k-otp/text/issue` | `{ phoneNumber }` | `authClient.kOtp.text.issue({ phoneNumber })` |
+| POST | `/k-otp/text/verify` | `{}` | `authClient.kOtp.text.verify()` |
+
+```ts
+const { data } = await authClient.kOtp.text.issue({ phoneNumber });
+if (data?.message) {
+  // The person sends exactly `body` to `destination` before `expiresAt`.
+  showInstructions(data.message.destination, data.message.body, data.expiresAt);
+}
+
+// When the person says the text is sent:
+const result = await authClient.kOtp.text.verify();
+if (result.data?.verified) {
+  // The user now has a verified phone, as after a code.
+} else if (result.data) {
+  // Not received yet. Not an error: let the person press the button again.
+}
+```
+
+What you need:
+
+- A live `sk_` key with the `otp:text:issue` and `otp:text:verify` scopes
+  (keys do not have them by default) and an app with an approved service name.
+  Text has no test mode: with an `sk_test_` key both routes answer
+  `KOTP_TEXT_LIVE_KEY_REQUIRED`, and codes keep working.
+- Prepaid Text balance, separate from credits. The first successful check uses
+  one unit.
+- Korean mobile numbers (010 and eight digits).
+
+Rules for using it:
+
+- K-OTP allows Text for sign-up only: a signed-in user who is completing
+  sign-up. Do not use it to sign someone in, reset a password or approve a
+  payment. `kotp()` throws when `text` is combined with `mode: "signIn"`.
+- Show your service name and the purpose next to the message, and tell people
+  never to send a code they received somewhere else.
+- It shows which number sent the text. It is not real-name verification.
+- Check when the person asks. Never poll.
+
+The text must arrive within 180 seconds, and `verify` must be called within 600
+seconds after it arrives. Until `expiresAt`, calling `issue` again for the same
+number (a page reload) returns the same message without a cooldown. `message`
+is `null` once the text has arrived: go straight to `verify`. A finished check
+can be repeated and returns `verified: true` again; `onVerified` runs once.
+
+`verify` checks the number the user entered last. `uniquePhone`, `encrypt`,
+`onVerified` and the cooldown work as they do for codes. The cooldown is
+counted per method, so a code that did not arrive does not block a text.
+
+| `error.code` | HTTP | What to do |
+| --- | --- | --- |
+| `KOTP_TEXT_EXPIRED` | 400 | The time is over. Call `issue` again. |
+| `KOTP_NOT_FOUND` | 404 | K-OTP no longer has the request. Call `issue` again. |
+| `KOTP_PENDING_ISSUE_NOT_FOUND` | 404 | This user has no open Text. Call `issue`. |
+| `KOTP_TEXT_BALANCE_EXHAUSTED` | 402 | Top up the Text balance, then repeat the same call. |
+| `KOTP_UNAVAILABLE` | 503 | `retryable: true`. Repeat the same call later. |
+| `KOTP_RATE_LIMITED` | 429 | Wait `retryAfter` seconds. |
+| `KOTP_FORBIDDEN` | 403 | Check the key's scopes and the approved service name. |
+| `KOTP_TEXT_LIVE_KEY_REQUIRED` | 403 | Use a live key. |
+| `KOTP_TEXT_PHONE_UNSUPPORTED` | 400 | Not a Korean mobile number. |
+
+K-OTP Once has no user or phone number to attach, so it is not part of this
+plugin; use `@k-otp/sdk/server` for it.
 
 ## Sign-in mode
 
@@ -165,6 +250,11 @@ normalized number under `hashSecret`, so `encrypt` / `onVerified` can run on
 verify without a plaintext column. It is wiped when the row is consumed or
 failed, and no endpoint returns it.
 
+`text: true` needs no migration. Text uses the same table with its own `status`
+values (`text_unknown`, `text_issued`, `text_failed`, `text_consumed`), so a
+code never completes a Text and a text never completes a code. The message to
+send is not stored.
+
 Read a ciphertext the app stored:
 
 ```ts
@@ -189,6 +279,9 @@ and never returns the code; this plugin follows the same rule. Do not log
 request bodies. `hashSecret` must be high-entropy: a leaked secret plus the
 hash column can be brute-forced over the Korean mobile range.
 
+With Text, K-OTP receives the text the person sends, including its sending
+number. Disclose that too.
+
 Test keys (`sk_test_`) never send a message and never spend credits. See the
 [test-mode guide](https://k-otp.dev/docs/guides/test-mode).
 
@@ -200,11 +293,12 @@ See [docs/workers.md](./docs/workers.md). Wrangler resolves
 ## Errors worth alerting on
 
 `KOTP_CREDITS_EXHAUSTED` (HTTP 402) means the organization wallet cannot send.
+`KOTP_TEXT_BALANCE_EXHAUSTED` (HTTP 402) means the separate Text balance is
+empty.
 `KOTP_UNAVAILABLE` (`retryable: true`) means the outcome may be unknown; retry
 `issue`, do not mint your own idempotency key (the plugin keeps it).
 
 ## Publishing
 
 Maintainers: [docs/releasing.md](./docs/releasing.md). The Release workflow
-publishes with npm provenance only after the `NPM_TOKEN` repository secret is
-set.
+publishes through npm Trusted Publishing (OIDC) with provenance.

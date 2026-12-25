@@ -76,7 +76,7 @@
     "prepublishOnly": "node -e \"const fs=require('fs'); if(!fs.existsSync('dist/index.js')){console.error('dist/ is missing. Run bun run build first, then publish the bun pm pack tarball.'); process.exit(1)}\""
   },
   "dependencies": {
-    "@k-otp/sdk": "^2.6.2",
+    "@k-otp/sdk": "^2.7.0",
     "zod": "^4.6.7"
   },
   "peerDependencies": {
