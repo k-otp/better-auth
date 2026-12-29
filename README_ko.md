@@ -142,6 +142,8 @@ if (data?.message) {
 const result = await authClient.kOtp.text.verify();
 if (result.data?.verified) {
   // 코드로 인증했을 때처럼 사용자에게 인증된 휴대폰 번호가 저장됩니다.
+} else if (result.data?.senderMismatch) {
+  // "다른 번호에서 문자가 왔어요. 입력한 번호의 휴대폰에서 보내 주세요."
 } else if (result.data) {
   // 아직 도착하지 않았습니다. 오류가 아니므로 버튼을 다시 누르게 하세요.
 }
@@ -171,6 +173,12 @@ if (result.data?.verified) {
 대기 없이 같은 문구를 돌려줍니다. 문자가 이미 도착했다면 `message`가 `null`이므로
 바로 `verify`를 호출하세요. 끝난 확인을 다시 호출해도 `verified: true`를 돌려주며,
 `onVerified`는 한 번만 실행됩니다.
+
+`senderMismatch: true`는 정확한 코드가 제시간에 도착했지만 입력한 번호가 아닌 다른
+번호에서 왔다는 뜻입니다. `expiresAt` 전이면 같은 문구를 맞는 휴대폰에서 보내 그대로
+확인할 수 있고, 잔액은 쓰지 않습니다. 시간이 지나면 `KOTP_TEXT_EXPIRED`에 같은 필드가
+붙으니 새 문구를 받아 맞는 휴대폰에서 보내게 하세요. 어느 번호에서 왔는지는 알려
+주지 않습니다. K-OTP API 2.8.0부터 제공합니다.
 
 `verify`는 사용자가 마지막으로 입력한 번호를 확인합니다. `uniquePhone`, `encrypt`,
 `onVerified`, 재발급 대기 시간은 코드 인증과 같습니다. 대기 시간은 방식별로 따로
