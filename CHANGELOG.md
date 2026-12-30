@@ -1,5 +1,11 @@
 # @k-otp/better-auth
 
+## 0.3.0 — 2026-12-30
+
+### Minor changes
+
+- [85e7430](https://github.com/k-otp/better-auth/commit/85e74303ab86b80c23071b130bb4080269b3b061) Text tells when the code came from another number than the one entered. `/k-otp/text/verify` answers `{ verified: false, senderMismatch: true }`, and `KOTP_TEXT_EXPIRED` has the same field once the time is over. The right phone can still send the same message until then. The field is left out in every other case. Needs K-OTP API 2.8.0; with an older API nothing changes. — Thanks @imjlk!
+
 ## 0.2.0 — 2026-12-25
 
 ### Minor changes
