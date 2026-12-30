@@ -467,8 +467,8 @@ const textIssued = (options: { action?: boolean } = {}): Response =>
       : { action: { type: "compose_text", ...TEXT_MESSAGE } }),
   });
 
-const conflict = (reason: string): Response =>
-  errorEnvelope(409, "CONFLICT", "Conflict", { reason });
+const conflict = (reason: string, more: object = {}): Response =>
+  errorEnvelope(409, "CONFLICT", "Conflict", { reason, ...more });
 
 type Reply = () => Response | Promise<Response>;
 
@@ -553,6 +553,41 @@ describe("K-OTP Text", () => {
     expect(again.data).toEqual(verified.data);
     expect(app.callsTo("/text/verify")).toHaveLength(1);
     expect(seen).toEqual([`verify:${phoneHash}:${E164}`]);
+  });
+
+  test("a code from another number says so and can still be verified", async () => {
+    const app = bootText();
+    // Anything else K-OTP might add stays on the server.
+    app.text.verify = () =>
+      json(200, { verified: false, senderMismatch: true, extra: "x" });
+    await signUp(app.client, "other@example.com");
+    await app.client.kOtp.text.issue({ phoneNumber: PHONE });
+    const wrong = await app.client.kOtp.text.verify();
+    expect(wrong.error).toBeNull();
+    expect(wrong.data).toEqual({ verified: false, senderMismatch: true });
+    app.text.verify = () => json(200, { verified: true });
+    const right = await app.client.kOtp.text.verify();
+    expect(right.data?.verified).toBe(true);
+    expect(right.data).not.toHaveProperty("senderMismatch");
+  });
+
+  test("a code from another number is still named once the time is over", async () => {
+    for (const [more, expected] of [
+      [{ senderMismatch: true }, true],
+      [{ senderMismatch: "true" }, undefined],
+      [{}, undefined],
+    ] as const) {
+      const app = bootText();
+      app.text.verify = () => conflict("receive_expired", more);
+      await signUp(app.client, "late@example.com");
+      await app.client.kOtp.text.issue({ phoneNumber: PHONE });
+      const { error } = await app.client.kOtp.text.verify();
+      expect(error?.status).toBe(400);
+      expect(error?.code).toBe("KOTP_TEXT_EXPIRED");
+      expect((error as { senderMismatch?: unknown }).senderMismatch).toBe(
+        expected,
+      );
+    }
   });
 
   test("a text that has not arrived is not an error", async () => {

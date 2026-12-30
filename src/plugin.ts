@@ -381,6 +381,19 @@ const shouldKeepKey = (error: unknown): boolean => {
   );
 };
 
+/**
+ * K-OTP (API 2.8.0+) tells when the code came from another number than the one
+ * to verify, in its answer and in the data of `receive_expired`. It never tells
+ * which number. Read here as unknown, so it needs no newer SDK.
+ */
+const senderMismatch = (source: unknown): { senderMismatch?: true } =>
+  typeof source === "object" &&
+  source !== null &&
+  "senderMismatch" in source &&
+  source.senderMismatch === true
+    ? { senderMismatch: true }
+    : {};
+
 const mapTextFailure = (error: unknown): never => {
   switch (getOtpErrorReason(error)) {
     case "insufficient_balance":
@@ -390,7 +403,11 @@ const mapTextFailure = (error: unknown): never => {
       );
     case "receive_expired":
     case "confirm_expired":
-      return fail("BAD_REQUEST", KOTP_ERROR_CODES.KOTP_TEXT_EXPIRED);
+      return fail(
+        "BAD_REQUEST",
+        KOTP_ERROR_CODES.KOTP_TEXT_EXPIRED,
+        isOtpApiError(error) ? senderMismatch(error.data) : {},
+      );
     default:
       if (readOtpFailure(error)?.status === 404) {
         return fail("NOT_FOUND", KOTP_ERROR_CODES.KOTP_NOT_FOUND);
@@ -1200,7 +1217,7 @@ export const kotp = <O extends KotpOptions>(options: O) => {
         openapi: {
           summary: "Check a K-OTP Text verification",
           description:
-            "Checks whether the text this session asked for has arrived. `verified: false` means not yet.",
+            "Checks whether the text this session asked for has arrived. `verified: false` means not yet. `senderMismatch: true` next to it means that the code came from another number than the one entered.",
         },
       },
     },
@@ -1248,7 +1265,12 @@ export const kotp = <O extends KotpOptions>(options: O) => {
         }
         return mapTextFailure(error);
       }
-      if (!result.verified) return ctx.json({ verified: false as const });
+      if (!result.verified) {
+        return ctx.json({
+          verified: false as const,
+          ...senderMismatch(result),
+        });
+      }
       const user = await completeVerification(
         endpoint,
         settings,

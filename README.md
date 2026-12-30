@@ -144,6 +144,8 @@ if (data?.message) {
 const result = await authClient.kOtp.text.verify();
 if (result.data?.verified) {
   // The user now has a verified phone, as after a code.
+} else if (result.data?.senderMismatch) {
+  // "The text came from another number. Send it from the phone whose number you entered."
 } else if (result.data) {
   // Not received yet. Not an error: let the person press the button again.
 }
@@ -152,8 +154,8 @@ if (result.data?.verified) {
 What you need:
 
 - A live `sk_` key with the `otp:text:issue` and `otp:text:verify` scopes
-  (keys do not have them by default) and an app with an approved service name.
-  Text has no test mode: with an `sk_test_` key both routes answer
+  (keys do not have them by default). Text needs no approved service name.
+  It has no test mode: with an `sk_test_` key both routes answer
   `KOTP_TEXT_LIVE_KEY_REQUIRED`, and codes keep working.
 - Prepaid Text balance, separate from credits. The first successful check uses
   one unit.
@@ -175,6 +177,12 @@ number (a page reload) returns the same message without a cooldown. `message`
 is `null` once the text has arrived: go straight to `verify`. A finished check
 can be repeated and returns `verified: true` again; `onVerified` runs once.
 
+`senderMismatch: true` means that the exact code arrived in time, but from another
+number than the one entered. The same message can still pass from the right phone
+until `expiresAt`, and no unit is used. After that, `KOTP_TEXT_EXPIRED` carries the
+same field: ask for a new message and the right phone. The answer never tells
+which number it came from. K-OTP sends the field from API 2.8.0 on.
+
 `verify` checks the number the user entered last. `uniquePhone`, `encrypt`,
 `onVerified` and the cooldown work as they do for codes. The cooldown is
 counted per method, so a code that did not arrive does not block a text.
@@ -187,7 +195,7 @@ counted per method, so a code that did not arrive does not block a text.
 | `KOTP_TEXT_BALANCE_EXHAUSTED` | 402 | Top up the Text balance, then repeat the same call. |
 | `KOTP_UNAVAILABLE` | 503 | `retryable: true`. Repeat the same call later. |
 | `KOTP_RATE_LIMITED` | 429 | Wait `retryAfter` seconds. |
-| `KOTP_FORBIDDEN` | 403 | Check the key's scopes and the approved service name. |
+| `KOTP_FORBIDDEN` | 403 | Check the key's scopes. |
 | `KOTP_TEXT_LIVE_KEY_REQUIRED` | 403 | Use a live key. |
 | `KOTP_TEXT_PHONE_UNSUPPORTED` | 400 | Not a Korean mobile number. |
 

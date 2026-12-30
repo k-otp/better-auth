@@ -55,6 +55,12 @@ const textClient = createAuthClient({
 void textClient.kOtp.issue({ phoneNumber: "010-1234-5678" });
 void textClient.kOtp.text.verify();
 void textClient.kOtp.text.verify({});
+void textClient.kOtp.text.verify().then(({ data }) => {
+  if (data && !data.verified) {
+    const mismatch: true | undefined = data.senderMismatch;
+    void mismatch;
+  }
+});
 void textClient.organization.list();
 void textClient.kOtp.text
   .issue({ phoneNumber: "010-1234-5678" })

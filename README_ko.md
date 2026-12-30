@@ -142,6 +142,8 @@ if (data?.message) {
 const result = await authClient.kOtp.text.verify();
 if (result.data?.verified) {
   // 코드로 인증했을 때처럼 사용자에게 인증된 휴대폰 번호가 저장됩니다.
+} else if (result.data?.senderMismatch) {
+  // "다른 번호에서 문자가 왔어요. 입력한 번호의 휴대폰에서 보내 주세요."
 } else if (result.data) {
   // 아직 도착하지 않았습니다. 오류가 아니므로 버튼을 다시 누르게 하세요.
 }
@@ -150,7 +152,7 @@ if (result.data?.verified) {
 필요한 것:
 
 - `otp:text:issue`, `otp:text:verify` 권한이 있는 라이브 `sk_` 키(기본 권한에는
-  포함되지 않습니다)와 발송 서비스명이 승인된 앱. Text에는 테스트 모드가 없습니다.
+  포함되지 않습니다). 발송 서비스명 승인은 필요 없습니다. Text에는 테스트 모드가 없습니다.
   `sk_test_` 키를 쓰면 두 경로가 `KOTP_TEXT_LIVE_KEY_REQUIRED`로 응답하고, 코드
   인증은 그대로 동작합니다.
 - 크레딧과 별도인 Text 선불 잔액. 처음 확인에 성공할 때 1건을 씁니다.
@@ -172,6 +174,12 @@ if (result.data?.verified) {
 바로 `verify`를 호출하세요. 끝난 확인을 다시 호출해도 `verified: true`를 돌려주며,
 `onVerified`는 한 번만 실행됩니다.
 
+`senderMismatch: true`는 정확한 코드가 제시간에 도착했지만 입력한 번호가 아닌 다른
+번호에서 왔다는 뜻입니다. `expiresAt` 전이면 같은 문구를 맞는 휴대폰에서 보내 그대로
+확인할 수 있고, 잔액은 쓰지 않습니다. 시간이 지나면 `KOTP_TEXT_EXPIRED`에 같은 필드가
+붙으니 새 문구를 받아 맞는 휴대폰에서 보내게 하세요. 어느 번호에서 왔는지는 알려
+주지 않습니다. K-OTP API 2.8.0부터 제공합니다.
+
 `verify`는 사용자가 마지막으로 입력한 번호를 확인합니다. `uniquePhone`, `encrypt`,
 `onVerified`, 재발급 대기 시간은 코드 인증과 같습니다. 대기 시간은 방식별로 따로
 세므로, 코드가 도착하지 않아도 바로 Text로 바꿀 수 있습니다.
@@ -184,7 +192,7 @@ if (result.data?.verified) {
 | `KOTP_TEXT_BALANCE_EXHAUSTED` | 402 | Text 잔액을 충전한 뒤 같은 호출을 반복하세요. |
 | `KOTP_UNAVAILABLE` | 503 | `retryable: true`. 잠시 후 같은 호출을 반복하세요. |
 | `KOTP_RATE_LIMITED` | 429 | `retryAfter`초 기다리세요. |
-| `KOTP_FORBIDDEN` | 403 | 키 권한과 발송 서비스명 승인을 확인하세요. |
+| `KOTP_FORBIDDEN` | 403 | 키 권한을 확인하세요. |
 | `KOTP_TEXT_LIVE_KEY_REQUIRED` | 403 | 라이브 키를 쓰세요. |
 | `KOTP_TEXT_PHONE_UNSUPPORTED` | 400 | 한국 휴대폰 번호가 아닙니다. |
 
