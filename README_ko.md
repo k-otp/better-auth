@@ -152,7 +152,7 @@ if (result.data?.verified) {
 필요한 것:
 
 - `otp:text:issue`, `otp:text:verify` 권한이 있는 라이브 `sk_` 키(기본 권한에는
-  포함되지 않습니다)와 발송 서비스명이 승인된 앱. Text에는 테스트 모드가 없습니다.
+  포함되지 않습니다). 발송 서비스명 승인은 필요 없습니다. Text에는 테스트 모드가 없습니다.
   `sk_test_` 키를 쓰면 두 경로가 `KOTP_TEXT_LIVE_KEY_REQUIRED`로 응답하고, 코드
   인증은 그대로 동작합니다.
 - 크레딧과 별도인 Text 선불 잔액. 처음 확인에 성공할 때 1건을 씁니다.
@@ -192,7 +192,7 @@ if (result.data?.verified) {
 | `KOTP_TEXT_BALANCE_EXHAUSTED` | 402 | Text 잔액을 충전한 뒤 같은 호출을 반복하세요. |
 | `KOTP_UNAVAILABLE` | 503 | `retryable: true`. 잠시 후 같은 호출을 반복하세요. |
 | `KOTP_RATE_LIMITED` | 429 | `retryAfter`초 기다리세요. |
-| `KOTP_FORBIDDEN` | 403 | 키 권한과 발송 서비스명 승인을 확인하세요. |
+| `KOTP_FORBIDDEN` | 403 | 키 권한을 확인하세요. |
 | `KOTP_TEXT_LIVE_KEY_REQUIRED` | 403 | 라이브 키를 쓰세요. |
 | `KOTP_TEXT_PHONE_UNSUPPORTED` | 400 | 한국 휴대폰 번호가 아닙니다. |
 

@@ -154,8 +154,8 @@ if (result.data?.verified) {
 What you need:
 
 - A live `sk_` key with the `otp:text:issue` and `otp:text:verify` scopes
-  (keys do not have them by default) and an app with an approved service name.
-  Text has no test mode: with an `sk_test_` key both routes answer
+  (keys do not have them by default). Text needs no approved service name.
+  It has no test mode: with an `sk_test_` key both routes answer
   `KOTP_TEXT_LIVE_KEY_REQUIRED`, and codes keep working.
 - Prepaid Text balance, separate from credits. The first successful check uses
   one unit.
@@ -195,7 +195,7 @@ counted per method, so a code that did not arrive does not block a text.
 | `KOTP_TEXT_BALANCE_EXHAUSTED` | 402 | Top up the Text balance, then repeat the same call. |
 | `KOTP_UNAVAILABLE` | 503 | `retryable: true`. Repeat the same call later. |
 | `KOTP_RATE_LIMITED` | 429 | Wait `retryAfter` seconds. |
-| `KOTP_FORBIDDEN` | 403 | Check the key's scopes and the approved service name. |
+| `KOTP_FORBIDDEN` | 403 | Check the key's scopes. |
 | `KOTP_TEXT_LIVE_KEY_REQUIRED` | 403 | Use a live key. |
 | `KOTP_TEXT_PHONE_UNSUPPORTED` | 400 | Not a Korean mobile number. |
 
